@@ -1,0 +1,75 @@
+# This job template can be used to execute Pester tests for Terraform on Azure.
+#
+# Requires:
+# - ADOS PAT Token for the Terraform modules
+# - ARM Env variables for Terraform
+# - A test folder with Pester tests
+# - glob_pipeline-templates/templates repo
+
+parameters:
+- name: AzureDevOpsPAT
+  displayName: (Optional) sets the PAT token to download Terraform modules.
+  type: string
+  default: $(TFMODULESPAT)
+
+- name: ARMClientID
+  displayName: (Optional) sets the client ID to login to Azure.
+  type: string
+  default: $(ARMCLIENTID)
+
+- name: ARMClientSecret
+  displayName: (Optional) sets the client secret to login to Azure.
+  type: string
+  default: $(ARMCLIENTSECRET)
+
+- name: ARMTenantID
+  displayName: (Optional) sets the tenant ID to login to Azure.
+  type: string
+  default: $(ARMTENANTID)
+
+- name: ARMSubscriptionID
+  displayName: (Optional) sets the subscription ID to login to Azure.
+  type: string
+  default: $(ARMSUBSCRIPTIONID)
+
+- name: testsFilepath
+  displayName: (Required) sets the file path to the Pester tests.
+  type: string
+  default: $(Build.Repository.LocalPath)/$(Build.Repository.Name)/_tests
+
+- name: templatesRepoName
+  displayName: (Optional) can be used to set the name for the glob_pipeline-templates repository.
+  type: string
+  default: templates
+
+jobs:
+- job: Testing
+  displayName: "Run Pester Tests"
+  steps:
+
+  - template: /steps/prep-templates.yml@templates
+
+  - powershell: |
+      Import-Module -Name "$(Build.Repository.LocalPath)/${{ parameters.templatesRepoName }}/scripts/terraform/terraform-utils.psm1"
+
+      # Configure the HTTPS token for Terraform modules
+      Set-TokenForTerraformGitModules -token ${{ parameters.AzureDevOpsPAT }}
+
+      # Login to Azure
+      $(Build.Repository.LocalPath)/${{ parameters.templatesRepoName }}/scripts/azure/azure-login.ps1 `
+        -application_id "${env:ARM_CLIENT_ID}" `
+        -application_secret "${env:ARM_CLIENT_SECRET}" `
+        -azure_subscription "${env:ARM_SUBSCRIPTION_ID}"
+
+      # Run Pester tests
+      $(Build.Repository.LocalPath)/${{ parameters.templatesRepoName }}/scripts/pester/runPesterTests.ps1 `
+        -run_path "${{ parameters.testsFilepath }}" `
+        -testResult_outputPath "${{ parameters.testsFilepath }}"
+    env:
+      ARM_CLIENT_ID: ${{ parameters.ARMClientID }}
+      ARM_CLIENT_SECRET: ${{ parameters.ARMClientSecret }}
+      ARM_TENANT_ID: ${{ parameters.ARMTenantID }}
+      ARM_SUBSCRIPTION_ID: ${{ parameters.ARMSubscriptionID }}
+    name: RunPesterTests
+    displayName: "Run Pester Tests"
+    workingDirectory: ${{ parameters.testsFilepath }}

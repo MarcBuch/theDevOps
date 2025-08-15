@@ -1,0 +1,51 @@
+parameters:
+- name: DockerRegistry
+  type: string
+  default: brm.sartorius.com
+  displayName: Name of the Artifactory Instance used as Docker Registry
+- name: DockerSourceRepository
+  type: string
+- name: DockerTargetRepository
+  type: string
+- name: DockerSourceImage
+  type: string
+- name: DockerTargetImage
+  type: string
+- name: DockerSourceTag
+  type: string
+- name: DockerTargetTag
+  type: string
+- name: UserVariableName
+  type: string
+- name: AccessTokenVariableName
+  type: string
+- name: pathToScripts
+  type: string
+  default: $(Pipeline.Workspace)/s/templates/scripts
+- name: enableTelemetry
+  type: boolean
+  default: true
+
+steps:
+- template: /steps/telemetry/report-telemetry.yml@templates
+  parameters:
+    templateName: docker-promote
+    enableTelemetry: ${{ parameters.enableTelemetry }}
+
+- powershell: |
+
+    ${{ parameters.pathToScripts }}/docker/docker-login.ps1 -docker_user $env:USER_NAME -docker_password $env:ACCESS_TOKEN
+
+    #${{ parameters.pathToScripts }}/docker/docker-promote.ps1 -docker_full_source_image_name ${{parameters.DockerRegistry}}/${{parameters.DockerSourceRepository}}/${{parameters.DockerSourceImage}}:${{parameters.DockerSourceTag}} -docker_full_target_image_name ${{parameters.DockerRegistry}}/${{parameters.DockerTargetRepository}}/${{parameters.DockerTargetImage}}:${{parameters.DockerTargetTag}} 
+    Write-Host "Pull the docker source image"
+    ${{ parameters.pathToScripts }}/docker/docker-pull.ps1 -docker_full_image_name ${{parameters.DockerRegistry}}/${{parameters.DockerSourceRepository}}/${{parameters.DockerSourceImage}}:${{parameters.DockerSourceTag}}
+
+    Write-Host "Add the new tag $docker_full_target_image_name to the source image"
+    docker tag ${{parameters.DockerRegistry}}/${{parameters.DockerSourceRepository}}/${{parameters.DockerSourceImage}}:${{parameters.DockerSourceTag}} ${{parameters.DockerRegistry}}/${{parameters.DockerTargetRepository}}/${{parameters.DockerTargetImage}}:${{parameters.DockerTargetTag}} 
+
+    Write-Host "Push the newly tagged image"
+    ${{ parameters.pathToScripts }}/docker/docker-push.ps1 -docker_full_image_name ${{parameters.DockerRegistry}}/${{parameters.DockerTargetRepository}}/${{parameters.DockerTargetImage}}:${{parameters.DockerTargetTag}} 
+  env:
+    USER_NAME: $(${{ parameters.UserVariableName }})
+    ACCESS_TOKEN: $(${{ parameters.AccessTokenVariableName }})
+  displayName: "Docker Login and Promote"

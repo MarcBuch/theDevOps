@@ -1,0 +1,74 @@
+parameters:
+  # Base folder where the projects files can be found. Will be applied to all paths.
+  - name: projectBasePath
+    type: string
+
+  # Path to the API configuration JSON file used to update or create the API specification.
+  - name: apiConfigPath
+    type: string
+
+  # Specifies the version of API being deployed.
+  - name: apiVersion
+    type: string
+
+  # Azure Resource Manager (ARM) Client ID for authentication.
+  # Used to obtain an access token to authorize API requests.
+  - name: clientId
+    type: string
+
+  # ARM Client Secret corresponding to the Client ID.
+  # Used as the credential in the token request.
+  - name: clientSecret
+    type: string
+
+  # Scope for the token request.
+  - name: scope
+    type: string
+    default: api://d301254f-534d-48b6-99f4-ccbbd28216aa/.default
+
+  # URL endpoint for requesting the token.
+  - name: tokenUrl
+    type: string
+    default: https://login.microsoftonline.com/8c7a02b0-b409-4a14-8332-6772575f453b/oauth2/v2.0/token
+
+  # Base URL for the API specification repository endpoint.
+  # Defaults to the internal development environment URL if not overridden.
+  - name: asrUrl
+    type: string
+    default: https://api-internal.sartorius.com/api-spec-repository
+
+  - name: pathToScripts
+    type: string
+    default: $(Pipeline.Workspace)/s/templates/scripts
+
+steps:
+  - powershell: |
+      ${{ parameters.pathToScripts }}/apim/apim-authenticate.ps1 `
+        -client_id $env:clientId `
+        -client_secret $env:clientSecret `
+        -scope $env:scope `
+        -token_variable_name ACCESS_TOKEN `
+        -token_url $env:tokenUrl
+    displayName: 'Generating Access Token'
+    env:
+      scope: ${{ parameters.scope }}
+      clientId: ${{ parameters.clientId }}
+      clientSecret: ${{ parameters.clientSecret }}
+      tokenUrl: ${{ parameters.tokenUrl }}
+
+  - powershell: |
+      ${{ parameters.pathToScripts }}/apim/apim-publish-spec.ps1 `
+        -auth_token $env:authToken `
+        -project_base_path $env:projectBasePath `
+        -api_config_file $env:apiConfigPath `
+        -api_version $env:apiVersion `
+        -token_variable_name ACCESS_TOKEN `
+        -token_url $env:tokenUrl `
+        -asr_url $env:asrUrl
+    displayName: 'Create or Update API Spec'
+    env:
+      authToken: $(ACCESS_TOKEN)
+      projectBasePath: ${{ parameters.projectBasePath }}
+      apiConfigPath: ${{ parameters.apiConfigPath }}
+      apiVersion: ${{ parameters.apiVersion }}
+      asrUrl: ${{ parameters.asrUrl }}

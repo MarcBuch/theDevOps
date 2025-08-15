@@ -1,0 +1,29 @@
+parameters:
+- name: workingDirectory
+  type: string
+- name: npmBuildCommand
+  type: string
+  default: run build
+- name: pathToScripts
+  type: string
+  default: $(Pipeline.Workspace)/s/templates/scripts
+- name: enableTelemetry
+  type: boolean
+  default: true
+
+steps:
+  - template: /steps/telemetry/report-telemetry.yml@templates
+    parameters:
+      templateName: npm-build
+      enableTelemetry: ${{ parameters.enableTelemetry }}
+
+  - powershell: |
+
+      # NPM Build
+      ${{ parameters.pathToScripts }}/npm/npm-build.ps1 -npm_build_command "${{ parameters.npmBuildCommand }}"
+                
+    env:
+      ARTIFACTORY_TOKEN: $(artifactory_token)
+      ARTIFACTORY_USER: $(artifactory_user)
+    displayName: "npm Build"
+    workingDirectory: ${{ parameters.workingDirectory }}

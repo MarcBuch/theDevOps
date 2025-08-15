@@ -1,0 +1,60 @@
+parameters:
+- name: variableFilePath
+  type: string
+
+stages:
+- stage: Dev
+  variables:
+    - template: ../variables/variables.yml
+    - template: ../../${{ parameters.variableFilePath }}
+    - group: DT-Artifactory-Deployment
+  jobs:
+  - deployment: PushToBRMDevRegistry
+    displayName: 'Push to BRM Dev Registry'
+    environment: 'dev'
+    strategy:
+      runOnce:
+        deploy:
+          steps:
+          - checkout: self
+          - checkout: templates
+          - template: ../steps/docker-publish.step-template.yml@self
+            parameters:
+              DockerRegistry: ${{ variables.DockerRegistry }}
+              DockerRepository: ${{ variables.DockerDevRepository }}
+              DockerImage:  ${{ variables.DockerImage }}
+              DockerTag:  ${{ variables.DockerTag }}
+              DockerBuildContext: ${{ variables.DockerBuildContext }}
+              UserVariableName: ${{ variables.ArtifactoryUserVariableName }}
+              AccessTokenVariableName: ${{ variables.ArtifactoryAccessTokenVariableName }}
+              EnableTests: ${{ variables.EnableTests }}
+              TestPath: ${{ variables.TestPath }}
+
+- stage: Prod
+  variables:
+    - template: ../variables/variables.yml
+    - template: ../../${{ parameters.variableFilePath }}
+    - group: DT-Artifactory-Deployment
+  dependsOn: Dev
+  condition: and(succeeded(), ne('${{ variables.DockerProdRepository }}', ''))
+  jobs:
+  - deployment: PromoteDockerImage
+    displayName: 'Promote to BRM Prod Registry'
+    environment: 'prod'
+    strategy:
+      runOnce:
+        deploy:
+          steps:
+          - checkout: self
+          - checkout: templates
+          - template: ../steps/docker-promote.step-template.yml@self
+            parameters:
+              DockerRegistry: ${{ variables.DockerRegistry }}
+              DockerSourceRepository: ${{ variables.DockerDevRepository}}
+              DockerTargetRepository: ${{ variables.DockerProdRepository }}
+              DockerSourceImage: ${{ variables.DockerImage }}
+              DockerTargetImage: ${{ variables.DockerImage }}
+              DockerSourceTag: ${{ variables.DockerTag }}
+              DockerTargetTag: ${{ variables.DockerTag }}
+              UserVariableName: ${{ variables.ArtifactoryUserVariableName }}
+              AccessTokenVariableName: ${{ variables.ArtifactoryAccessTokenVariableName }}

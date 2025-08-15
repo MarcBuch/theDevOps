@@ -1,0 +1,81 @@
+parameters:
+- name: templatesRepoName
+  type: string
+  default: templates
+
+- name: terraformPath
+  type: string
+  default: $(Build.Repository.LocalPath)/$(Build.Repository.Name)/main
+
+- name: AzureDevOpsPAT
+  type: string
+  default: $(PATTOKEN)
+
+- name: ARMClientID
+  type: string
+  default: $(ARMCLIENTID)
+
+- name: ARMClientSecret
+  type: string
+  default: $(ARMCLIENTSECRET)
+
+- name: ARMTenantID
+  type: string
+  default: $(ARMTENANTID)
+
+- name: ARMSubscriptionID
+  type: string
+  default: $(ARMSUBSCRIPTIONID)
+
+- name: remoteState
+  type: boolean
+  default: false
+
+- name: storageAccountName
+  type: string
+
+- name: storageAccountKey
+  type: string
+  default: $(BACKENDSTORAGEKEY)
+
+- name: stateFilename
+  type: string
+
+- name: enableTelemetry
+  type: boolean
+  default: true
+
+steps:
+  - template: /steps/telemetry/report-telemetry.yml@templates
+    parameters:
+      templateName: terraform-init
+      enableTelemetry: ${{ parameters.enableTelemetry }}
+
+  - powershell: |
+      Import-Module -Name "$(Build.Repository.LocalPath)/${{ parameters.templatesRepoName }}/scripts/terraform/terraform-utils.psm1"
+        
+      # Configure the HTTPS token for Terraform modules
+      Set-TokenForTerraformGitModules -token ${{ parameters.AzureDevOpsPAT }}
+
+      Write-Host "Initializing Terraform in $(pwd)"
+
+      # Terraform Init
+      if ($${{ parameters.remoteState }}) {
+        Write-Host "Running terraform init with remote state"
+        Initialize-TerraformWithRemoteState `
+          -StorageAccountName ${{ parameters.storageAccountName }} `
+          -StorageAccountKey ${{ parameters.storageAccountKey }} `
+          -Filename "${{ parameters.stateFilename }}"
+      } else {
+        Write-Host "Running terraform init"
+        terraform init
+      }
+
+    env:
+      ARM_CLIENT_ID: ${{ parameters.ARMClientID }}
+      ARM_CLIENT_SECRET: ${{ parameters.ARMClientSecret }}
+      ARM_TENANT_ID: ${{ parameters.ARMTenantID }}
+      ARM_SUBSCRIPTION_ID: ${{ parameters.ARMSubscriptionID }}
+    name: TerraformInit
+    displayName: "Initialize Terraform"
+    workingDirectory: ${{ parameters.terraformPath }}

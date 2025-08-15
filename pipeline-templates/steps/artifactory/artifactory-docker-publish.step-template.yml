@@ -1,0 +1,132 @@
+parameters:
+- name: DockerRegistry
+  type: string
+- name: DockerRepository
+  type: string
+- name: DockerImage
+  type: string
+- name: DockerTag
+  type: string
+- name: DockerBuildContext
+  type: string
+- name: ArtifactoryUserVariableName
+  type: string
+  default: artifactory_user
+- name: ArtifactoryAccessTokenVariableName
+  type: string
+  default: artifactory_access_token
+- name: EnableTests
+  type: boolean
+  default: false
+- name: TestPath
+  type: string
+  default: null
+- name: pathToScripts
+  type: string
+  default: $(Pipeline.Workspace)/s/templates/scripts
+- name: enableTelemetry
+  type: boolean
+  default: true
+
+steps:
+- template: /steps/telemetry/report-telemetry.yml@templates
+  parameters:
+    templateName: artifactory-docker-publish
+    enableTelemetry: ${{ parameters.enableTelemetry }}
+
+- bash: |
+
+    # git is not taking the local file permissions. We need to set them explictly
+    chmod -R 755 ./templates
+
+    # setting a variable dynamically to be used in later steps
+    echo "##vso[task.setVariable variable=fullImageName]${{parameters.DockerRegistry}}/${{parameters.DockerRepository}}/${{parameters.DockerImage}}:${{parameters.DockerTag}}"
+
+    # copy scripts folder to current Docker Build Context
+    cp -r $(Build.Repository.LocalPath)/$(Build.Repository.Name)/.azure-pipelines/scripts $(Build.Repository.LocalPath)/${{ parameters.DockerBuildContext }}
+
+  displayName: "Prepare environment"
+
+- powershell: |
+
+    ${{ parameters.pathToScripts }}/docker/docker-build.ps1 -docker_full_image_name $(fullImageName) -docker_build_context ${{parameters.DockerBuildContext}}
+  displayName: "Docker Build"
+
+
+# TODO: use Powershell?
+# - bash: |
+
+#     ${{ parameters.pathToScripts }}/trivy/trivy-install.sh
+#   displayName: "Install Trivy"
+
+
+# - powershell: |
+
+#     ${{ parameters.pathToScripts }}/trivy/trivy-docker-scan.ps1 -docker_full_image_name $(fullImageName)
+#   displayName: "Run Trivy Scan"
+
+- powershell: |
+    Install-Module -Name Pester -Force -SkipPublisherCheck
+  displayName: Install Pester
+  name: InstallPester
+  condition: ${{ parameters.EnableTests }}
+
+- powershell: |
+
+    .azure-pipelines/scripts/runPesterTests.ps1 `
+      -run_path ""$(Build.Repository.LocalPath)/${{ parameters.TestPath }}\*.ps1"" `
+      -testResult_outputPath "$(Build.Repository.LocalPath)/$(Build.Repository.Name)/TEST-results.xml" `
+
+  workingDirectory: $(Build.Repository.LocalPath)/$(Build.Repository.Name) #/${{ parameters.TestPath }}/"
+  name: ExecutePesterTests
+  displayName: Execute Pester Tests
+  condition: ${{ parameters.EnableTests }}
+  env:
+    DOCKER_IMAGE_NAME: ${{parameters.DockerRegistry}}/${{parameters.DockerRepository}}/${{parameters.DockerImage}}:${{parameters.DockerTag}}
+
+- task: PublishTestResults@2
+  condition: and(succeededOrFailed(), ${{ parameters.EnableTests }})
+  inputs:
+    testResultsFormat: 'NUnit'
+    testResultsFiles: '**/*TEST*.xml'
+    failTaskOnFailedTests: true
+    testRunTitle: 'E2E Tests'
+    searchFolder: '$(Build.Repository.LocalPath)/$(Build.Repository.Name)'
+
+
+# TODO: use Powershell?
+- bash: |
+
+    ${{ parameters.pathToScripts }}/artifactory/administrative/jfrog_install.sh
+  displayName: "Install JFrog CLI"
+  condition: succeeded()
+
+- powershell: |
+
+    ${{ parameters.pathToScripts }}/artifactory/administrative/jfrog-add-config.ps1 -artifactory_user "$env:ARTIFACTORY_USER_NAME" -artifactory_access_token "$env:ARTIFACTORY_ACCESS_TOKEN"
+  # Usage env var secrets: https://docs.microsoft.com/en-us/azure/devops/pipelines/process/variables?view=azure-devops&tabs=yaml%2Cbatch#secret-variables
+  env:
+    ARTIFACTORY_USER_NAME: $(${{parameters.ArtifactoryUserVariableName}})
+    ARTIFACTORY_ACCESS_TOKEN: $(${{parameters.ArtifactoryAccessTokenVariableName}})
+  displayName: "Add JFrog Artifactory Config"
+  condition: succeeded()
+
+
+- powershell: |
+
+    # TODO: determine whether add build information to native jfrog docker push
+
+    # Option 1: use jfrog-docker-push.ps1 which includes build information
+    ${{ parameters.pathToScripts }}/artifactory/docker/jfrog-docker-push.ps1 -docker_registry ${{parameters.DockerRegistry}} -docker_repository ${{parameters.DockerRepository}} -docker_image ${{parameters.DockerImage}} -docker_tag ${{parameters.DockerTag}} -artifactory_build_name GLOB_SW-ENABLING.DOCKER_${env:BUILD_DEFINITIONNAME} -artifactory_build_number ${env:BUILD_BUILDNUMBER} -git_repo_root_dir ${env:BUILD_REPOSITORY_NAME}
+
+    # Option 2: use jfrog-docker-push.ps1 which does not include build information
+    #./templates/artifactory/scripts/docker/jfrog-docker-push.ps1 -docker_registry ${{parameters.DockerRegistry}} -docker_repository ${{parameters.DockerRepository}} -docker_image ${{parameters.DockerImage}} -docker_tag ${{parameters.DockerTag}} #-artifactory_build_name GLOB_SW-ENABLING.DOCKER_${env:BUILD_DEFINITIONNAME} -artifactory_build_number ${env:BUILD_BUILDNUMBER}
+    #./templates/artifactory/scripts/build_integration/jfrog-build-publish.ps1 -docker_registry ${{parameters.DockerRegistry}} -docker_repository ${{parameters.DockerRepository}} -docker_image ${{parameters.DockerImage}} -docker_tag ${{parameters.DockerTag}} -artifactory_build_name GLOB_SW-ENABLING.DOCKER_${env:BUILD_DEFINITIONNAME} -artifactory_build_number ${env:BUILD_BUILDNUMBER} -git_repo_
+  displayName: "Docker Push with JFrog CLI"
+  condition: succeeded()
+
+- powershell: |
+
+    ${{ parameters.pathToScripts }}/artifactory/administrative/jfrog-remove-config.ps1
+  displayName: "Remove JFrog Artifactory Config"
+  condition: succeeded()

@@ -1,0 +1,24 @@
+# Report telemetry to the pipeline telemetry service.
+# Confluence Docs: https://sartorius.atlassian.net/wiki/spaces/DT/pages/296288627/ADOS+-+Templates+-+Telemetry
+
+parameters:
+  - name: templateName # Name of the pipeline template to be reported.
+    type: string
+
+  - name: enableTelemetry
+    type: boolean
+    default: true
+
+steps:
+  - script: |
+      organization=$(echo "$(Build.Repository.Uri)" | cut -d'/' -f4)
+      project=$(echo "$(Build.Repository.Uri)" | cut -d'/' -f5)
+      repository=$(echo "$(Build.Repository.Uri)" | cut -d'/' -f7)
+
+      curl -X POST -H "Authorization: hTo2FxuVYQj3XLO5Xa" -H "Content-Type: application/json" \
+        -d "{\"adosOrg\": \"$organization\", \"adosProjectName\": \"$project\", \"adosRepoName\": \"$repository\", \"pipelineTemplateName\": \"${{ parameters.templateName }}\"}" \
+        https://pipeline-telemetry.cloud.sartorius.com/telemetry
+
+    displayName: 'Report Telemetry'
+    condition: ${{ parameters.enableTelemetry }}
+    continueOnError: true

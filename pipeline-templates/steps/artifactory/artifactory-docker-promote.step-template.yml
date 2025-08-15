@@ -1,0 +1,85 @@
+parameters:
+- name: DockerRegistry
+  type: string
+  default: brm.sartorius.com
+  displayName: Name of the Artifactory Instance used as Docker Registry
+- name: DockerSourceRepository
+  type: string
+  default: ""
+- name: DockerTargetRepository
+  type: string
+- name: DockerSourceImage
+  type: string
+- name: DockerTargetImage
+  type: string
+  # Set default to empty string to allow not passing this parameter.
+  # The PS script consuming this parameter takes care of setting the correct value
+  default: ""
+- name: DockerSourceTag
+  type: string
+- name: DockerTargetTag
+  type: string
+  default: ""
+- name: CopyImageForPromote
+  type: boolean
+  default: false
+- name: ArtifactoryUserVariableName
+  type: string
+- name: ArtifactoryAccessTokenVariableName
+  type: string
+- name: PromotionStatus
+  type: string
+  default: $(Environment.Name) # $(SYSTEM_STAGENAME) ${env:SYSTEM_STAGENAME}
+- name: PromotionComment
+  type: string
+  default: ""
+- name: pathToScripts
+  type: string
+  default: $(Pipeline.Workspace)/s/templates/scripts
+    # TODO: Add Build-Name/Prefix as parameter
+- name: enableTelemetry
+  type: boolean
+  default: true
+
+steps:
+
+- template: /steps/telemetry/report-telemetry.yml@templates
+  parameters:
+    templateName: artifactory-docker-promote
+    enableTelemetry: ${{ parameters.enableTelemetry }}
+
+- bash: |
+
+    echo "DockerSourceRepo"
+    echo ${{ parameters.DockerSourceRepository }}
+    echo ${{ parameters.DockerTargetRepository }}
+    # git is not taking the local file permissions. We need to set them explictly
+    chmod -R 755 ./templates
+  displayName: "Prepare environment"
+
+# TODO: use Powershell instead
+- bash: |
+
+    ${{ parameters.pathToScripts }}/artifactory/administrative/jfrog_install.sh
+  displayName: "Install JFrog CLI"
+
+- powershell: |
+
+    ${{ parameters.pathToScripts }}/artifactory/administrative/jfrog-add-config.ps1 -artifactory_user ${env:${{parameters.ArtifactoryUserVariableName}}} -artifactory_access_token  ${env:ARTIFACTORY_ACCESS_TOKEN}
+  # Usage env var secrets: https://docs.microsoft.com/en-us/azure/devops/pipelines/process/variables?view=azure-devops&tabs=yaml%2Cbatch#secret-variables
+  env:
+    ARTIFACTORY_ACCESS_TOKEN: $(${{parameters.ArtifactoryAccessTokenVariableName}}) #$(artifactory_access_token)
+  displayName: "Add JFrog Artifactory Config"
+
+
+- powershell: |
+
+    # determine whether to use build promote oder docker promote
+    ${{ parameters.pathToScripts }}/artifactory/docker/jfrog-docker-promote.ps1 -docker_source_repository "${{parameters.DockerSourceRepository}}" -docker_source_image "${{parameters.DockerSourceImage}}" -docker_source_tag "${{parameters.DockerSourceTag}}" -docker_target_repository "${{parameters.DockerTargetRepository}}" -docker_target_image "${{parameters.DockerTargetImage}}" -docker_target_tag "${{parameters.DockerTargetTag}}" -copy_image ${{parameters.CopyImageForPromote}}
+    ${{ parameters.pathToScripts }}/artifactory/build_integration/jfrog-build-promote.ps1 -source_repository "${{parameters.DockerSourceRepository}}" -target_repository "${{parameters.DockerTargetRepository}}" -copy_image ${{parameters.CopyImageForPromote}} -artifactory_build_name "GLOB_SW-ENABLING.DOCKER_${env:BUILD_DEFINITIONNAME}" -artifactory_build_number ${env:BUILD_BUILDNUMBER} -promotion_status "${{parameters.PromotionStatus}}" -promotion_comment "${{parameters.PromotionComment}}"
+  displayName: "Docker Promote with JFrog CLI"
+
+- powershell: |
+
+    ${{ parameters.pathToScripts }}/artifactory/administrative/jfrog-remove-config.ps1
+  displayName: "Remove JFrog Artifactory Config"

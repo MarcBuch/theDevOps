@@ -1,0 +1,57 @@
+parameters:
+- name: deploymentName
+  type: string
+  default: DeployImageOnAppService
+- name: deploymentDisplayName
+  type: string
+  default: Deploy Docker Image on App Service
+- name: environment
+  type: string
+- name: variableGroupName
+  type: string
+- name: serviceConnectionName
+  type: string
+- name: webAppName
+  type: string
+- name: dockerNamespace
+  type: string
+- name: dockerRepository
+  type: string
+- name: dockerImageTag
+  type: string
+- name: addGitTag
+  type: boolean
+  default: false
+- name: pathToScripts
+  type: string
+  default: $(Pipeline.Workspace)/s/templates/scripts
+
+jobs:
+- deployment: ${{ parameters.deploymentName }}
+  displayName: ${{ parameters.deploymentDisplayName }}
+  environment: ${{ parameters.environment }}
+  variables: 
+  - group: ${{ parameters.variableGroupName }}
+  strategy:
+    runOnce:
+      deploy:
+        steps:
+        - checkout: self
+        - task: AzureRmWebAppDeployment@4
+          inputs:
+            ConnectionType: AzureRM
+            azureSubscription: ${{ parameters.serviceConnectionName }}
+            appType: webAppContainer
+            WebAppName: ${{ parameters.webAppName }}
+            DockerNamespace: ${{ parameters.dockerNamespace }}
+            DockerRepository: ${{ parameters.dockerRepository }}
+            DockerImageTag: ${{ parameters.dockerImageTag }}
+          displayName: Deploy to App Service
+         
+        - powershell: |
+
+            ${{ parameters.pathToScripts }}/git/update-git-tags.ps1 -uniqueTag "$(versionTag)" -systemAccesstoken "$env:SYSTEM_ACCESSTOKEN" -sourceBranch "$env:BUILD_SOURCEBRANCH"
+          env:
+            SYSTEM_ACCESSTOKEN: $(System.AccessToken)
+          displayName: Update Git Tags
+          condition: and(succeeded(), ${{ parameters.addGitTag }})

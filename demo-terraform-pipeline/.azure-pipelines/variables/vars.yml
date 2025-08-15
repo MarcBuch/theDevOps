@@ -1,0 +1,7 @@
+variables:
+- group: kvsagdevtfdemobootstrap # Change to your variable group name
+
+- name: projectName
+  value: "demotfpipeline" # Change to your project name
+- name: artifactoryUser
+  value: "svcci-tf-pipeline-demo" # Change to your artifactory username

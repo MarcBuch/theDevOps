@@ -1,0 +1,96 @@
+parameters:
+- name: enablePush
+  type: boolean
+  default: false
+  displayName: "Boolean value to define if the newly built artifact should be deployed to the Artifactory"
+- name: runCITests
+  type: boolean
+  default: true
+  displayName: "Boolean value to define if the newly built artifact should be tested"
+
+
+stages:
+# single stage that contains all CI relevant steps
+- stage: CI
+  variables: 
+  # use the environment-agnostic general variables located in .azure-pipelines/variables/vars.yml
+  - template: ../variables/vars.yml
+  jobs:
+  # CI Job, triggered in parallel with other jobs (e.g. sonar scan below)
+  - job: CIJob
+    displayName: 'Build Docker Image and push it to the Artifactory'
+    steps:
+    # checkout this repo
+    - checkout: self
+    # checkout templates repo as defined above
+    - checkout: templates
+    # run necessary preparations for this job
+    - bash: |
+
+        # install libxml2-utils for getting version from pom.xml.
+        # if you do not use maven, please adjust the next lines accordingly, setting 'versionTag' differently
+        sudo apt-get update
+        sudo apt -y install libxml2-utils
+
+        pomVersion=$(xmllint --xpath "//*[local-name()='project']/*[local-name()='version']/text()" pom.xml)
+        echo "##vso[task.setVariable variable=versionTag;isOutput=true]${pomVersion}-${BUILD_BUILDNUMBER}"
+        echo "Version Tag to be used: ${pomVersion}-${BUILD_BUILDNUMBER}"
+      
+      displayName: "Prepare Environment"
+      name: PrepEnv
+      # use this repository root as working directory
+      workingDirectory: $(Build.Repository.LocalPath)/$(Build.Repository.Name)
+
+    # TODO: maven caching in Docker currently does not work. Required steps:
+    # - cache .m2/ folder on agent
+    # - copy it to correct location in image and enable caching from there
+    # - after mvn install, copy .m2 folder back to agent -> use BUILDKIT for this? https://docs.docker.com/engine/reference/builder/#buildkit -> https://github.com/moby/buildkit#local-directory
+    #- template: step-templates/maven-cache.yml
+    - template: steps/docker/docker-build.step-template.yml@templates
+      parameters:
+        # in order for this to work, ensure that an imported variable group contains these values (the token marked as secret)
+        artifactoryUser: artifactory_user
+        artifactoryToken: artifactory_token
+        DockerFullImageName: ${{ variables.DockerRegistry }}/${{ variables.DockerRepository }}/${{ variables.DockerImage }}:$(PrepEnv.versionTag)
+        DockerBuildContext: $(Build.Repository.LocalPath)/$(Build.Repository.Name)
+        DockerImagesToCache: ${{ variables.dockerImagesToCache }}
+        enableCaching: ${{ variables.enableCaching }}
+
+    # push newly built Docker image to Artifactory if $enablePush is true
+    - ${{ if parameters['enablePush'] }}:
+      - powershell: |
+
+          $(Build.Repository.LocalPath)/templates/scripts/docker/docker-push.ps1 `
+            -docker_full_image_name $(DockerRegistry)/$(DockerRepository)/$(DockerImage):$(PrepEnv.versionTag)
+        displayName: "Docker Push"
+        condition: ${{ parameters.enablePush }}
+      - powershell: |
+
+          Write-Host "Add newly uploaded docker image version to the ArtifactStagingDirectory to allow consuming it in the CD pipeline"
+          echo $(PrepEnv.versionTag) > $(Build.ArtifactStagingDirectory)/versionTag.txt
+
+        workingDirectory: $(Build.Repository.LocalPath)/$(Build.Repository.Name)
+        displayName: "Create file containing Docker Image name for Pipeline Artifacts"
+    
+      # Publish the previously created .txt files as pipeline artifacts
+      - task: PublishPipelineArtifact@1
+        displayName: Publish txt files containing fullPackagename and versionTag
+        inputs:
+          targetPath: '$(Build.ArtifactStagingDirectory)'
+          publishLocation: 'pipeline'
+
+
+  # TODO: Add Sonar Scanner Job
+  - job: staticTest
+    #container: sonar-scan
+    condition: ${{ parameters.runCITests }}
+    steps:
+    - bash: |
+        echo 'Running Sonar Scan'
+        #/opt/sonar-scanner/bin/sonar-scanner -Dsonar.login=$SONAR_API_KEY -Dsonar.buildString=${env.BUILD_BUILDNAME}
+
+      env:
+        SONAR_API_KEY: $(SONAR_API_KEY)
+        ARTIFACTORY_USER: $(artifactory_user)
+        ARTIFACTORY_TOKEN: $(artifactory_token)
+      displayName: "Static Sonar Scan"

@@ -1,0 +1,24 @@
+variables:
+- group: demo-pipelines # add the name of the variable group(s) containing the relevant secrets
+- name: DockerImage
+  # Docker Image Name
+  value: hello-world-pipeline-demo # please provide the name of the docker image that will be built
+- name: DockerRegistry
+  # Docker Registry
+  value: brm.sartorius.com
+- name: DockerRepository
+  # Docker Repository Name
+  value: sartorius__glob_sw-enabling-docker-dev-local # please provide the name of the docker repository into which the image will be pushed
+- name: tenant_id
+  # Azure Tenant ID
+  value: 8c7a02b0-b409-4a14-8332-6772575f453b # please provide the tenant id of the Azure account
+- name: sonar_url
+  # SonarQube URL
+  value: https://statictest.sartorius.com # please provide the URL of the SonarQube instance to be used
+- name: dockerImagesToCache  
+  # Docker Images to Cache during the Docker Build step; separated by whitespace
+  value: hello-world:latest # please provide the names of the docker images to be cached during the docker build step; separated by whitespace
+- name: enableCaching
+  #type: boolean
+  # Enable Caching for the Docker Build step; dockerImagesToCache will be cached if set to true
+  value: true # please provide the value of enableCaching

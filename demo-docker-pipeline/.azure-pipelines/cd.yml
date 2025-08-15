@@ -1,0 +1,42 @@
+# Azure Pipelines yaml Schema: https://docs.microsoft.com/en-us/azure/devops/pipelines/yaml-schema/?view=azure-pipelines 
+resources:
+  # check out the templates repository from the https://dev.azure.com/sartorius/glob_pipeline-templates/_git/templates
+  repositories:
+    # name for referencing this resource later on
+    - repository: templates
+      type: git
+      # Service connection that will be used to access the ADOS organization
+      endpoint: sc-ados-sartorius-glob_pipeline-templates-git-read
+      # The name of the project repository
+      name: glob_pipeline-templates/templates
+      # The git ref to be checked out; either use a tag or a branch
+      ref: "refs/tags/0.2"
+  # The pipeline resource that triggers this pipeline
+  pipelines:
+    - pipeline: ci
+      # The name of the CI pipeline, including the path
+      source: demo-docker-pipeline/ci
+      trigger: 
+        branches:
+          include:
+            - main
+          exclude:
+            - feature/*
+
+trigger:
+# only triggered manually or by CI pipeline
+- none
+
+pool:
+  # See a list of the Microsoft Azure pools here: https://docs.microsoft.com/en-us/azure/devops/pipelines/agents/hosted?view=azure-devops&tabs=yaml
+  vmImage: ubuntu-20.04
+
+# Run full CD stage template for each environment
+stages:
+- template: stages/cd.stage-template.yml@self
+  parameters:
+    environmentName: dev
+
+#- template: stages/cd.stage-template.yml@self
+#  parameters:
+#    environmentName: prod

@@ -1,0 +1,17 @@
+parameters:
+- name: ArtifactoryUserVariableName
+  type: string
+- name: ArtifactoryTokenVariableName
+  type: string
+
+steps:
+- powershell: |
+
+    $(Build.Repository.LocalPath)/templates/scripts/artifactory/administrative/jfrog-add-config.ps1 `
+      -artifactory_user "$env:ARTIFACTORY_USER" `
+      -artifactory_access_token "$env:ARTIFACTORY_TOKEN"
+
+  env:
+    ARTIFACTORY_USER: $(${{ parameters.ArtifactoryUserVariableName }})
+    ARTIFACTORY_TOKEN: $(${{ parameters.ArtifactoryTokenVariableName }})
+  displayName: Add Artifactory configuration

@@ -1,0 +1,42 @@
+# This job-template can be used to execute semantic-release
+#
+# Will make a git commit!
+#
+# Requires:
+# - glob_pipeline-templates/templates repo
+
+jobs:
+- job: semantic_release
+  displayName: semantic-release
+  steps:
+
+  - checkout: self
+  
+  - bash: |
+      pwd
+      git branch -a
+      git config --global url."https://oauth2:$GIT_TOKEN@dev.azure.com".insteadOf https://sartorius@dev.azure.com
+      git checkout main
+      git pull
+    displayName: Git Pull
+    env:
+      GIT_TOKEN: $(System.AccessToken)
+    
+  - task: NodeTool@0
+    inputs:
+      versionSpec: 18.x
+    
+  - bash: |
+      npm install semantic-release \
+        @semantic-release/git \
+        @semantic-release/exec \
+        @semantic-release/changelog \
+        @semantic-release/commit-analyzer \
+        conventional-changelog-conventionalcommits
+    displayName: Install semantic-release
+
+  - bash: |
+      npx semantic-release
+    displayName: Run semantic-release
+    env:
+      GITHUB_TOKEN: $(System.AccessToken)

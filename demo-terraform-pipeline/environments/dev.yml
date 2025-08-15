@@ -1,0 +1,19 @@
+---
+meta:
+  environment: dev
+  location: West Europe
+  projectName: demo-terraform-pipeline
+# CCoE tagging guidelines https://wiki.sartorius.com/display/CO/Annex+I+-+Resource+Tagging+Guidelines
+tags:
+  Owner: John Doe
+  OwnerEmail: john.doe@sartorius.com
+  CostCenter: "1234"
+  ManagedBy: IT - SD&I CA
+  DataSensitivity: Internal
+  BusinessCriticality: BusinessOperational
+  CreationDate: "22.06.2022"
+  Environment: Dev
+spec:
+  resourceGroup:
+    # CCoE Naming Convention https://wiki.sartorius.com/display/CO/Annex+II+-+Naming+Convention
+    name: rg-dev-sag-pipeline-demo-terraform-weu-001

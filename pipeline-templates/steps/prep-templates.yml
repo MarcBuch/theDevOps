@@ -1,0 +1,15 @@
+parameters:
+  - name: templatesRepoName
+    displayName:  (Optional) can be used to set the name for the glob_pipeline-templates repository.
+    type: string
+    default: templates
+
+steps:
+  - checkout: self
+  - checkout: ${{ parameters.templatesRepoName }}
+
+  # Make all scripts in the template repository executable
+  - bash: |
+      chmod -R +x .
+    workingDirectory: $(Build.Repository.LocalPath)/${{ parameters.templatesRepoName }}
+    displayName: "Prepare Templates Repository"

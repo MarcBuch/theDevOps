@@ -1,0 +1,17 @@
+# Use yaml whereever possible, since changes are trackable here compared to ADOS Variable Groups
+# Only use variable groups for secrets
+variables:
+#- group: dev
+- name: AppServiceName
+  # Name of the App Service to deploy to
+  value: app-dev-sag-pipeline-demo-weu # please add the correct name of the App Service here
+- name: environment
+  # Name of the environment, should be identical to the environment on Azure DevOps (in Pipelines section)
+  value: dev
+- name: serviceConnectionName
+  # Name of the service connection to use for the App Service deployment
+  value: sc-azure-pipeline-demo-dev # please add the correct name of the service connection here
+- name: addGitTag
+  #type: boolean
+  # Boolean value that determines if a git tag is added to the current branch after a successful deployment
+  value: false

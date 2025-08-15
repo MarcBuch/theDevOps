@@ -1,0 +1,76 @@
+# This job-template can be used to:
+# - format Terraform
+# - generate terraform documentation into a README file.
+#
+# Will make a git commit!
+#
+# Requires:
+# - glob_pipeline-templates/templates repo
+
+parameters:
+- name: terraformFilepath
+  displayName: (Optional) can be used to set the path to your Terraform files.
+  type: string
+  default: $(Build.Repository.LocalPath)/$(Build.Repository.Name)
+
+- name: templatesRepoName
+  displayName: (Optional) can be used to set the name for the glob_pipeline-templates repository.
+  type: string
+  default: templates
+
+- name: formatRecursive
+  displayName: (Optional) can be used to format the terraform files recursively.
+  type: boolean
+  default: true
+
+- name: commitMessage
+  displayName: (Optional) can be used to set a custom commit message.
+  type: string
+  default: "docs: formatted Terraform & updated README in build $(Build.BuildNumber)"
+
+- name: terraformDocsOutputFile
+  displayName: (Optional) can be used to set the path to your README file.
+  type: string
+  default: README.md
+
+jobs:
+- job: Documentation
+  displayName: "Documentation and Formatting"
+  steps:
+
+  - template: /steps/prep-templates.yml@templates
+
+  - powershell: |
+      $(Build.Repository.LocalPath)/${{ parameters.templatesRepoName }}/scripts/git/invoke-git-fetch.ps1
+
+      $(Build.Repository.LocalPath)/${{ parameters.templatesRepoName }}/scripts/git/invoke-git-checkout.ps1 `
+        -BranchToCheckout "$(Build.SourceBranch)"
+    env:
+      SYSTEM_ACCESSTOKEN: $(System.AccessToken)
+    displayName: "Checkout source branch"
+    workingDirectory: ${{ parameters.terraformFilepath }}
+
+  - powershell: |
+      terraform fmt -recursive=${{ parameters.formatRecursive }}
+    displayName: "Running terraform fmt"
+    workingDirectory: ${{ parameters.terraformFilepath }}
+
+  - powershell: |
+      Import-Module -Name "$(Build.Repository.LocalPath)/templates/scripts/terraform/terraform-utils.psm1" -Force
+      
+      Invoke-TerraformDocs `
+        -path ${{ parameters.terraformFilepath }} `
+        -outputFile ${{ parameters.terraformDocsOutputFile }}
+
+    displayName: "Running terraform-docs"
+    workingDirectory: ${{ parameters.terraformFilepath }}
+
+  - powershell: |
+      $(Build.Repository.LocalPath)/${{ parameters.templatesRepoName }}/scripts/git/invoke-git-add-and-commit.ps1 `
+        -message "${{ parameters.commitMessage }}"
+
+      $(Build.Repository.LocalPath)/${{ parameters.templatesRepoName }}/scripts/git/invoke-git-push.ps1
+    env:
+      SYSTEM_ACCESSTOKEN: $(System.AccessToken)
+    displayName: "Commiting changes to $(Build.SourceBranch)"
+    workingDirectory: ${{ parameters.terraformFilepath }}

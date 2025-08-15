@@ -1,0 +1,66 @@
+# The git-tag job template uses the following workflow to set a git tag on the Terraform repository. **Will make a git commit!**
+
+# 1. Read the README for the provider version.
+# 2. Set the major property in the `version.json` with the provider version.
+# 3. Set the minor property in the `version.json` with the build ID.
+# 4. Commit the `version.json` file.
+# 5. Set a new git tag with `(version.major).(version.minor)`.
+#
+# Requires:
+# - glob_pipeline-templates/templates needs to be available in the pipeline.
+
+
+parameters:
+
+- name: templatesRepoName
+  displayName: (Optional) can be used to set the name for the glob_pipeline-templates repository.
+  type: string
+  default: templates
+
+jobs:
+- job: SetGitTag
+  displayName: Setting new Git Tag
+  steps:
+
+  - checkout: self
+  - checkout: ${{ parameters.templatesRepoName }}
+
+  # Make all scripts in the template repository executable
+  - template: /steps/prep-templates.yml@templates
+
+  - powershell: |
+      # We are relying on the check in the CI pipeline here that the version file is in place and has the needed content.
+
+      # Get the azurerm version from README
+      $rawProvider = Get-Content README.md | Select-String "requirement_azurerm"
+      $rawProvider = $rawProvider -split " "
+    
+      if ($rawProvider[$rawProvider.length - 2] -match "\d.\d+.\d+") {
+        $providerVersion = $rawProvider[$rawProvider.length - 2]
+      } else {
+        throw "Provider version not found in README.md"
+      }
+
+      # Write version
+      $version = Get-Content version.json | ConvertFrom-Json
+      $version.major = "$($providerVersion)"
+      $version.minor = "$(Build.BuildId)"
+    
+      Write-Host "Valid version file found, specifying $($version.major).$($version.minor)"
+      $version | ConvertTo-Json | Set-Content version.json
+
+      # Git Commit
+      $(Build.Repository.LocalPath)/${{ parameters.templatesRepoName }}/scripts/git/invoke-git-add-and-commit.ps1 `
+        -message "Formatted Terraform & updated README in build $(Build.BuildNumber)"    
+
+      # Set Git Tag
+      $tag = "$($version.major).$($version.minor)"
+      $(Build.Repository.LocalPath)/${{ parameters.templatesRepoName }}/scripts/git/invoke-git-update-tags.ps1 `
+        -uniqueTag $tag `
+        -systemAccesstoken "$env:SYSTEM_ACCESSTOKEN" `
+        -sourceBranch "$env:BUILD_SOURCEBRANCH"
+    env:
+      SYSTEM_ACCESSTOKEN: $(System.AccessToken)
+    name: GitTag
+    displayName: "Set Git Tag"
+    workingDirectory: $(Build.Repository.LocalPath)/$(Build.Repository.Name)

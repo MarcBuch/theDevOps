@@ -1,0 +1,116 @@
+# This job template can be used to apply a Terraform plan stored in a pipeline artifact.
+#
+# Requires
+# - glob_pipeline-templates/templates repository
+#
+parameters:
+- name: environmentName
+  displayName: (Required) is used to select the correct environment-specific variables.
+  type: string
+
+- name: remoteState
+  displayName: (Optional) can be used to initialize Terraform with remote state. But you also need to pass storageAccountName, storageAccountKey & stateFileName.
+  type: boolean
+  default: false
+
+- name: storageAccountName
+  displayName: (Optional) used in combination with the remoteState parameter to initialize Terraform with remote state.
+  type: string
+  default: ""
+
+- name: storageAccountKey
+  displayName: (Optional) used in combination with the remoteState parameter to initialize Terraform with remote state.
+  type: string
+  default: $(BACKENDSTORAGEKEY)
+
+- name: stateFileName
+  displayName: (Optional) used in combination with the remoteState parameter to initialize Terraform with remote state.
+  type: string
+  default: ""
+
+- name: templatesRepoName
+  displayName: (Optional) can be used to set the name for the glob_pipeline-templates repository.
+  type: string
+  default: templates
+
+- name: terraformPath
+  displayName: (Optional) can be used to set the path to your Terraform files.
+  type: string
+  default: $(Build.Repository.LocalPath)/$(Build.Repository.Name)/main
+
+- name: terraformVariablesPath
+  displayName: (Optional) can be used to set the path to your tfvar files.
+  type: string
+  default: $(Build.Repository.LocalPath)/$(Build.Repository.Name)/environments
+
+- name: AzureDevOpsPAT
+  displayName: (Optional) sets the PAT token to download Terraform modules.
+  type: string
+  default: $(PATTOKEN)
+
+- name: ARMClientID
+  displayName: (Optional) sets the client ID to login to Azure.
+  type: string
+  default: $(ARMCLIENTID)
+
+- name: ARMClientSecret
+  displayName: (Optional) sets the client secret to login to Azure.
+  type: string
+  default: $(ARMCLIENTSECRET)
+
+- name: ARMTenantID
+  displayName: (Optional) sets the tenant ID to login to Azure.
+  type: string
+  default: $(ARMTENANTID)
+
+- name: ARMSubscriptionID
+  displayName: (Optional) sets the subscription ID to login to Azure.
+  type: string
+  default: $(ARMSUBSCRIPTIONID)
+
+- name: artifactoryUsername
+  displayName: (Optional) sets the username to login to Artifactory.
+  type: string
+  default: $(ARTIFACTORYUSERNAME)
+
+- name: artifactoryToken
+  displayName: (Optional) sets the token to login to Artifactory.
+  type: string
+  default: $(ARTIFACTORYTOKEN)
+
+jobs:
+- deployment: 
+  displayName: "Terraform Apply for ${{ parameters.environmentName }}"
+  environment: ${{ parameters.environmentName }}
+  strategy:
+    runOnce:
+      deploy:
+        steps:
+          - template: /steps/prep-templates.yml@templates
+
+          - template: /steps/terraform/terraform-init.yml@templates
+            parameters:
+              remoteState: true
+              storageAccountName: ${{ parameters.storageAccountName }}
+              storageAccountKey: ${{ parameters.storageAccountKey }}
+              stateFilename: ${{ parameters.stateFilename }}
+              templatesRepoName: ${{ parameters.templatesRepoName }}
+              terraformPath: ${{ parameters.terraformPath }}
+              AzureDevOpsPAT: ${{ parameters.AzureDevOpsPAT }}
+              ARMClientID: ${{ parameters.ARMClientID }}
+              ARMClientSecret: ${{ parameters.ARMClientSecret }}
+              ARMSubscriptionID: ${{ parameters.ARMSubscriptionID }}
+              ARMTenantID: ${{ parameters.ARMTenantID }}
+
+          - template: /steps/terraform/terraform-apply.yml@templates
+            parameters:
+              planFilePath: $(Pipeline.Workspace)/${{ parameters.environmentName }}-plan
+              planFileName: ${{ parameters.environmentName }}.plan
+              templatesRepoName: ${{ parameters.templatesRepoName }}
+              terraformPath: ${{ parameters.terraformPath }}
+              ARMClientID: ${{ parameters.ARMClientID }}
+              ARMClientSecret: ${{ parameters.ARMClientSecret }}
+              ARMSubscriptionID: ${{ parameters.ARMSubscriptionID }}
+              ARMTenantID: ${{ parameters.ARMTenantID }}
+              artifactoryUsername: ${{ parameters.artifactoryUsername }}
+              artifactoryToken: ${{ parameters.artifactoryToken }}

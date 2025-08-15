@@ -1,0 +1,47 @@
+parameters:
+- name: npmRegistry
+  type: string
+  default: brm.sartorius.com
+- name: npmRepository
+  type: string
+- name: npmScope
+  type: string
+  default: registry
+- name: artifactoryUser
+  type: string
+- name: artifactoryToken
+  type: string
+- name: npmRegistryAuthUrl
+  type: string
+  default: https://brm.sartorius.com/artifactory/api/npm/auth
+- name: npmConfigRegistry
+  type: string
+- name: npmTargetRepo
+  type: string
+- name: npmVersionTag
+  type: string
+- name: workingDirectory
+  type: string
+- name: pathToScripts
+  type: string
+  default: $(Pipeline.Workspace)/s/templates/scripts
+- name: enableTelemetry
+  type: boolean
+  default: true
+
+steps:
+- template: /steps/telemetry/report-telemetry.yml@templates
+  parameters:
+    templateName: npm-publish
+    enableTelemetry: ${{ parameters.enableTelemetry }}
+
+- powershell: |
+
+    ${{ parameters.pathToScripts }}/npm/npm-authenticate.ps1 -npm_repository "${{ parameters.npmTargetRepo }}" -npm_scope "${{ parameters.npmScope }}" -artifactory_user $env:ARTIFACTORY_USER -artifactory_token $env:ARTIFACTORY_TOKEN
+
+    ${{ parameters.pathToScripts }}/npm/npm-publish.ps1 -npm_repository "${{ parameters.npmTargetRepo }}" -npm_package_version "${{ parameters.npmVersionTag }}"
+  env:
+    ARTIFACTORY_TOKEN: $(${{ parameters.artifactoryToken }})
+    ARTIFACTORY_USER: $(${{ parameters.artifactoryUser }})
+  displayName: "npm Publish"
+  workingDirectory: ${{ parameters.workingDirectory }}

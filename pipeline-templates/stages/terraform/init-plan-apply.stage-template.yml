@@ -1,0 +1,244 @@
+# Summary:
+# This template contains two stages; one for Terraform init and plan, and a second one - using
+# an environment that allows to add approvals and checks - for Terraform apply of the previously
+# created plan.
+# *CAUTION*: This template creates a file called kv-secrets.sh that will import secrets from a given KV
+#   to make them available in the pipeline run. If you commit code after running this template, please
+#   make sure to add kv-secrets.sh to your .gitignore!
+# 
+# Procedure:
+# always:
+# - terraform init
+# - plan
+# - store repo as pipeline artifact
+# if main || applyOnFeatureBranch:
+# - download repo (including Terraform plan)
+# - approval depending on environment
+# - terraform apply of the plan
+#
+# Prerequisites:
+# the KV called 'key_vault_name' needs to contain the following secrets:
+# - ARTIFACTORY-TOKEN: 
+# - all variables (e.g. 'MY_REQUIRED_VARIABLE') for all providers in the format 'MY-REQUIRED-VARIABLE'
+# - all other secrets/variables that are needed can be injected to TF this way. All '-' in the secret name will be transformed into '_', resulting in 
+#   'TF-VAR-my-variable' to be used as 'TF_VAR_my_variable'
+#
+# Usage:
+# - please see parameter description below for further details
+# - example:
+# trigger: none
+# parameters:
+# - name: environment
+#   type: string
+#   default: dev
+#   values:
+#   - dev
+#   - prod
+# - name: applyOnFeatureBranch
+#   displayName: Select to run 'terraform apply' on feature branch (otherwise, default behaviour for corresponding branch is used)
+#   type: boolean
+#   default: false
+#   values:
+#   - false
+#   - true
+# variables:
+# - name: product_name
+#   value: my-product
+# pool:
+#   vmImage: ubuntu-22.04
+# stages:
+# - template: init-plan-apply.stage-template.yml@templates
+#   parameters: 
+#     stage: ${{ parameters.environment }}
+#     arm_service_connection: 'Sartorius Azure - Dev - DevOpsTools'
+#     project_name: $(product_name)
+#     apply_on_feature_branch: ${{ parameters.applyOnFeatureBranch }}
+#     plan_extra_args: '-var-file=tfvars/dev.tfvars'
+
+parameters:
+- name: stage
+# description: the name of the stage (environment) to deploy to, e.g. 'dev' or 'prod'. This is by default used as suffix for Azure resource names
+- name: working_directory
+# description: the path to the Terraform root directory
+#   Defaults to '.'
+  default: '.'
+- name: ados_environment
+# description: the name of the ADOS environment used to configure approvals etc for Terraform apply. Defaults to parameters.stage
+  default: ''
+- name: arm_service_connection
+# description: the name of an ARM service connection to a specific subscription. E.g. 'sc-aiapps-dev'
+- name: key_vault_name
+# description: the name of a KV that contains secrets required for Terraform (e.g. provider config, secret vars, ...). See above for more details. 
+#   Defaults to "kv${{ parameters.stage }}sag${{ parameters.project_name }}tfstate${{ parameters.location }}"
+  default: ''
+- name: apply_on_feature_branch
+# description: Determines if Terraform apply is allowed to be executed on feature branches. 
+#   Defaults to 'false'
+  default: false
+- name: project_name
+# description: name of the project (ideally also the subscription), that is by default used to determine the name of associated resources (rg, kv, st)
+- name: terraform_version
+# description: Terraform version to install.
+#   Defaults to 'latest'
+  default: 'latest'
+# - name: init_env_vars_file
+#   #description: The name of a file (+ path from root) that contains environment variables required for Terraform in the format "export AZDO_ORG_SERVICE_URL=<some_value>". Variables for azurerm provider auth do not need to be added.
+#   default: ''
+- name: plan_extra_args
+# description: additional arguments to the Terraform plan command, e.g. '-var="my_variable=someValue"'. '-out=main.tfstate' and '-input=false' are already configured and cannot be overwritten.
+  default: ''
+- name: apply_extra_args
+# description: additional arguments to the Terraform apply command, e.g. '-auto-approve'. 'main.tfstate' and '-input=false' are already configured and cannot be overwritten.
+  default: ''
+- name: location
+# description: the location that is appended to determine the name of associated resources (rg, kv, st)
+#   Defaults to 'weu'
+  default: 'weu'
+- name: backend_config_key
+# description: The name of the TF state file in a storage account, used for Terraform backend configuration.
+#   Defaults to ${{ parameters.stage }}.${{ parameters.project_name }}.tfstate
+  default: ''
+- name: backend_config_rg_name
+# description: The name of the resource group used for Terraform backend configuration.
+#   Defaults to "rg-${{ parameters.stage }}-sag-${{ parameters.project_name }}-tfstate-${{ parameters.location }}"
+  default: ''
+- name: backend_config_st_name
+# description: The name of the storage account used for Terraform backend configuration
+#   Defaults to "st${{ parameters.stage }}sag${{ parameters.project_name }}tfstate${{ parameters.location }}"
+  default: ''
+- name: backend_config_container_name
+# description: The name of the storage account container used for Terraform backend configuration
+#   Defaults to "tfstate"
+  default: "tfstate"
+
+stages:
+- stage: TerraformPlan
+  variables:
+  # TODO: lower params
+  - name: key_vault_name
+    value: ${{ coalesce(parameters.key_vault_name, format('kv{0}sag{1}tfstate{2}', parameters.stage, parameters.project_name, parameters.location)) }}
+  - name: backend_config_key
+    value: ${{ coalesce(parameters.backend_config_key, format('{0}.{1}.tfstate', parameters.stage, parameters.project_name)) }}
+  - name: backend_config_rg_name
+    value: ${{ coalesce(parameters.backend_config_rg_name, format('rg-{0}-sag-{1}-tfstate-{2}', parameters.stage, parameters.project_name, parameters.location)) }}
+  - name: backend_config_st_name
+    value: ${{ coalesce(parameters.backend_config_st_name, format('st{0}sag{1}tfstate{2}', parameters.stage, parameters.project_name, parameters.location)) }}
+  displayName: Stage Terraform Plan
+  jobs:
+  - job: TerraformPlan
+    displayName: Job Terraform Plan
+    steps:
+    - checkout: self
+      persistCredentials: true
+
+    - task: TerraformInstaller@1
+      inputs:
+        terraformVersion: ${{ parameters.terraform_version }}
+    - bash: |
+        echo "##vso[task.setvariable variable=terraform_version;isOutput=true]$(terraform version | head -1 | tr -d 'Terraform v')"
+      name: setTerraformVersionVariable
+      displayName: Set Terraform Version Variable
+
+    - task: AzureCLI@2
+      displayName: Fetch KV secrets
+      inputs:
+        azureSubscription: ${{ parameters.arm_service_connection }}
+        scriptType: bash
+        scriptLocation: inlineScript
+        workingDirectory: ${{ parameters.working_directory }}
+        inlineScript: |
+          for secretName in $(az keyvault secret list --vault-name $(key_vault_name) -o tsv --query '[].name'); do
+            secretValue=`az keyvault secret show --vault-name $(key_vault_name) --name ${secretName} -o tsv --query value`
+            # replace all '-' with '_' to create valid variables in the format of 'TF_VAR_' etc
+            echo "export $(echo "${secretName}" | tr '-' '_')=$secretValue" >> kv-secrets.sh
+          done
+
+    # Artifactory authentication based on https://sartorius.sharepoint.com/sites/O365_DevOps/SitePages/BRM-Server---How-to--Use-Artifactory-as-Terraform-Registry.aspx
+    - script: |
+        # source Key Vault Variables, including ARTIFACTORY_TOKEN
+        source kv-secrets.sh
+
+        mkdir ~/.terraform.d
+        json="{\"credentials\":{\"brm.sartorius.com\":{\"token\": \"$ARTIFACTORY_TOKEN\"}}}"
+        echo "$json" > ~/.terraform.d/credentials.tfrc.json
+      name: artifactoryAuth
+      displayName: Add Artifactory Auth for Terraform
+      workingDirectory: ${{ parameters.working_directory }}
+
+    - task: AzureCLI@2
+      displayName: Terraform Init
+      inputs:
+        azureSubscription: ${{ parameters.arm_service_connection }}
+        scriptType: bash
+        addSpnToEnvironment: true
+        scriptLocation: inlineScript
+        workingDirectory: ${{ parameters.working_directory }}
+        inlineScript: |
+          # source environment variables
+          source kv-secrets.sh
+
+          export ARM_CLIENT_ID=$servicePrincipalId
+          # if SC with client secret is used: https://registry.terraform.io/providers/hashicorp/azurerm/latest/docs/guides/service_principal_client_secret
+          export ARM_CLIENT_SECRET=$servicePrincipalKey
+          # if OIDC without secret is used: https://registry.terraform.io/providers/hashicorp/azurerm/latest/docs/guides/service_principal_oidc
+          export ARM_OIDC_TOKEN=$idToken
+          export ARM_USE_OIDC=true
+          export ARM_TENANT_ID=$tenantId
+          export ARM_SUBSCRIPTION_ID=$(az account show --query 'id' --output tsv)
+          
+          terraform init -backend-config="key=$(backend_config_key)" \
+                         -backend-config="resource_group_name=$(backend_config_rg_name)" \
+                         -backend-config="storage_account_name=$(backend_config_st_name)" \
+                         -backend-config="container_name=${{ parameters.backend_config_container_name }}" \
+                         -input=false
+
+    - task: TerraformTaskV4@4
+      name: terraformPlan
+      displayName: Terraform Plan
+      inputs:
+        provider: 'azurerm'
+        command: 'plan'
+        workingDirectory: ${{ parameters.working_directory }}
+        commandOptions: '-input=false -out=main.tfplan ${{ parameters.plan_extra_args }}'
+        environmentServiceNameAzureRM: ${{ parameters.arm_service_connection }}
+    - publish: .
+      artifact: terraformDir
+  
+- stage: TerraformApply
+  displayName: Stage Terraform Apply
+  dependsOn: TerraformPlan
+  # Run 'Apply' for develop, release/* and main branch only or if apply_on_feature_branch is set to true
+  condition: and(succeeded(),  eq('${{ parameters.apply_on_feature_branch }}', true))
+  jobs:
+  - deployment: TerraformApply
+    displayName: Job Terraform Apply
+    variables:
+      - name: terraform_version
+        value: $[ stageDependencies.TerraformPlan.TerraformPlan.outputs['setTerraformVersionVariable.terraform_version'] ]
+      - name: ados_environment
+        value: ${{ coalesce(parameters.ados_environment, parameters.stage) }}
+    environment: ${{ parameters.stage }}
+    strategy:
+      runOnce:
+        deploy:
+          steps:
+          - download: current
+            artifact: terraformDir
+          - script: |
+              chmod +x --recursive .terraform
+            workingDirectory: $(Pipeline.Workspace)/terraformDir
+            name: addExecutePermissions
+            displayName: Add execute permissions
+
+          - task: TerraformInstaller@1
+            inputs:
+              terraformVersion: $(terraform_version)
+          - task: TerraformTaskV4@4
+            name: terraformApply
+            displayName: Terraform Apply
+            inputs:
+              provider: 'azurerm'
+              command: 'apply'
+              commandOptions: '-input=false main.tfplan ${{ parameters.apply_extra_args }}'
+              environmentServiceNameAzureRM: ${{ parameters.arm_service_connection }}
+              workingDirectory: $(Pipeline.Workspace)/terraformDir/${{ parameters.working_directory }}

@@ -1,0 +1,90 @@
+# This job template can be used to validate a version.json file.
+#
+# How does a valid version.json needs to look like?
+# {
+#   "major": "0",
+#   "minor": "0",
+#   "patch": "0"
+# }
+
+parameters:
+- name: versionFileName
+  displayName: (Optional) can be used to set the name of the version file.
+  type: string
+  default: version.json
+
+- name: versionFilePath
+  displayName: (Optional) can be used to set the path to the version file.
+  type: string
+  default: $(Build.Repository.LocalPath)
+
+- name: majorTag
+  displayName: (Optional) can be used to enable the major tag.
+  type: boolean
+  default: true
+
+- name: minorTag
+  displayName: (Optional) can be used to enable the minor tag.
+  type: boolean
+  default: true
+
+- name: patchTag
+  displayName: (Optional) can be used to enable the patch tag.
+  type: boolean
+  default: true
+
+jobs:
+- job: CheckVersionFile
+  displayName: Check Version File
+  steps:
+
+  - checkout: self
+
+  - powershell: |
+      $version = $null
+      
+      # Test if the file can be found.
+      if (-not (Test-Path ${{ parameters.versionFileName }})) {
+          throw "No version file found. Please add a file named '${{ parameters.versionFileName }}' with major, minor, patch as valid json content."
+      }
+      Write-Host "File ${{ parameters.versionFileName }} found."
+
+      # Try to read its content.
+      try
+      {
+        $version = Get-Content ${{ parameters.versionFileName }} | ConvertFrom-Json
+        Write-Host "$($version)"
+      }
+      catch
+      {
+        throw "${{ parameters.versionFileName }} is not valid json. Please fix it."
+      }
+      Write-Host "File ${{ parameters.versionFileName }} successfully read."
+
+      # Check if the major tag exists
+      if ($${{ parameters.majorTag }}) {
+        if (-not $version.major) {
+          throw "major tag specified, but wasn't found in ${{ parameters.versionFileName }}"
+        }
+        Write-Host "Major version: $($version.major)"
+      }
+
+      # Check if the minor tag exists
+      if ($${{ parameters.minorTag }}) {
+        if (-not $version.minor) {
+          throw "minor tag specified, but wasn't found in ${{ parameters.versionFileName }}"
+        }
+        Write-Host "Minor version: $($version.minor)"
+      }
+
+      # Check if the patch tag exists
+      if ($${{ parameters.patchTag }}) {
+        if (-not $version.patch) {
+          throw "patch tag specified, but wasn't found in ${{ parameters.versionFileName }}"
+        }
+        Write-Host "Patch version: $($version.patch)"
+      }
+    name: CheckVersionFile
+    displayName: "Check version file"
+    workingDirectory: ${{ parameters.versionFilePath }}
+

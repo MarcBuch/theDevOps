@@ -1,0 +1,141 @@
+# This stage template is intended to be used by Terraform modules. Will make a git commit!
+#
+# Requires:
+# - ADOS PAT Token for the Terraform modules
+# - ARM Env variables for Terraform
+# - A test folder with Pester tests
+
+parameters:
+- name: terraformFilepath
+  displayName: (Optional) can be used to set the path to your Terraform files.
+  type: string
+  default: $(Build.Repository.LocalPath)/$(Build.Repository.Name)
+
+- name: testsFilepath
+  displayName: (Required) sets the file path to the Pester tests.
+  type: string
+  default: $(Build.Repository.LocalPath)/$(Build.Repository.Name)/_tests
+
+- name: AzureDevOpsPAT
+  displayName: (Optional) sets the PAT token to download Terraform modules.
+  type: string
+  default: $(TFMODULESPAT)
+
+- name: ARMClientID
+  displayName: (Optional) sets the client ID to login to Azure.
+  type: string
+  default: $(ARMCLIENTID)
+
+- name: ARMClientSecret
+  displayName: (Optional) sets the client secret to login to Azure.
+  type: string
+  default: $(ARMCLIENTSECRET)
+
+- name: ARMTenantID
+  displayName: (Optional) sets the tenant ID to login to Azure.
+  type: string
+  default: $(ARMTENANTID)
+
+- name: ARMSubscriptionID
+  displayName: (Optional) sets the subscription ID to login to Azure.
+  type: string
+  default: $(ARMSUBSCRIPTIONID)
+
+stages:
+- stage: Testing
+  dependsOn:
+  condition: ne(variables['Build.SourceBranch'], 'refs/heads/main')
+  jobs:
+  - template: ../../jobs/terraform/pester-testing.job-template.yml
+    parameters:
+      testsFilepath: ${{ parameters.testsFilepath }}
+      AzureDevOpsPAT: ${{ parameters.AzureDevOpsPAT }}
+      ARMClientID: ${{ parameters.ARMClientID }}
+      ARMClientSecret: ${{ parameters.ARMClientSecret }}
+      ARMTenantID: ${{ parameters.ARMTenantID }}
+      ARMSubscriptionID: ${{ parameters.ARMSubscriptionID }}
+
+- stage: FormatAndDocumentation
+  dependsOn:
+  jobs:
+  - template: ../../jobs/terraform/terraform-docs.job-template.yml
+    parameters:
+      terraformFilepath: ${{ parameters.terraformFilepath }}
+
+# Set new Git Tag only on main branch
+- stage: release
+  dependsOn:
+  - Testing
+  - FormatAndDocumentation
+  condition: |
+    and
+    (
+      eq(variables['Build.SourceBranch'], 'refs/heads/main'),
+      in(dependencies.Testing.result, 'Succeeded', 'Skipped'),
+      in(dependencies.FormatAndDocumentation.result, 'Succeeded', 'Skipped')
+    )
+  jobs:
+  - job: semantic_release
+    displayName: semantic-release
+    steps:
+
+    - checkout: self
+    
+    - bash: |
+        pwd
+        ls -lha
+
+        echo "Current branches"
+        git branch -a
+
+        echo "git config"
+        git config --global url."https://oauth2:$SYSTEM_ACCESSTOKEN@dev.azure.com".insteadOf https://sartorius@dev.azure.com
+
+        echo "git fetch origin"
+        git fetch origin
+
+        echo "git checkout main"
+        git checkout main
+
+        echo "git pull"
+        git pull
+      env:
+        SYSTEM_ACCESSTOKEN: $(System.AccessToken)
+      displayName: Git Pull main
+      
+      
+    - task: NodeTool@0
+      inputs:
+        versionSpec: 18.x
+      displayName: Install Node 18
+      
+    - bash: |
+        npm install semantic-release \
+          @semantic-release/git \
+          @semantic-release/exec \
+          @semantic-release/changelog \
+          @semantic-release/commit-analyzer \
+          conventional-changelog-conventionalcommits
+      displayName: Install semantic-release
+
+    - bash: |
+        npx semantic-release
+      displayName: Run semantic-release
+      env:
+        GITHUB_TOKEN: $(System.AccessToken)
+
+    - bash: |
+        if [ -f .version ]; then
+          cat .version
+          VERSION=$(cat .version)
+          rm -rf .version
+
+          zip -r $VERSION.zip ./ -x .git\* .azure\* .jfrog/\* _tests\*
+
+          curl -u $(ARTIFACTORY-USER):$(ARTIFACTORY-TOKEN) -X PUT "https://brm.sartorius.com/artifactory/sartorius__glob_terraform/azure/$(Build.Repository.Name)/azurerm/$VERSION.zip" -T $VERSION.zip
+        fi
+
+        if [ ! -f .version ]; then
+          echo ".version file not found"
+        fi
+      displayName: Upload to Artifactory

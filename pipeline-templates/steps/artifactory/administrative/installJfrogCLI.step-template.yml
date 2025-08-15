@@ -1,0 +1,7 @@
+steps:
+- bash: |
+
+    echo "Install Jfrog Artifactory CLI"
+    $(Build.Repository.LocalPath)/templates/scripts/artifactory/administrative/jfrog_install.sh
+
+  displayName: Install JFrog Artifactory CLI

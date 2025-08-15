@@ -1,0 +1,43 @@
+# This step template provides a wrapper around the mvn clean package powershell script.
+#
+# To see how the settings.xml should look like, please checkout:
+# Please also make sure that you use 'artifactory.user' and 'artifactory.password' as the variable names in the settings.xml
+# https://sartorius.sharepoint.com/sites/O365_DevOps/SitePages/BRM-Server---How-to--Use-Maven-with-the-Artifactory.aspx
+
+parameters:
+  - name: mvnImageVersion
+    type: string
+    default: 3.8.6-openjdk-18
+  - name: settingsPath
+    type: string
+    default: settings.xml
+  - name: artifactory_user
+    type: string
+    default: $(artifactory_user)
+  - name: artifactory_token
+    type: string
+    default: $(artifactory_token)
+  - name: pathToScripts
+    type: string
+    default: $(Pipeline.Workspace)/s/templates/scripts
+  - name: workingDirectory
+    type: string
+    default: $(Build.Repository.LocalPath)/$(Build.Repository.Name)
+  - name: enableTelemetry
+    type: boolean
+    default: true
+
+steps:
+  - template: /steps/telemetry/report-telemetry.yml@templates
+    parameters:
+      templateName: maven-clean-package
+      enableTelemetry: ${{ parameters.enableTelemetry }}
+
+  - powershell: |
+      ${{ parameters.pathToScripts }}/maven/mvn-clean-package.ps1 `
+      -mvnImageVersion "${{ parameters.mvnImageVersion }} `
+      -settingsPath "${{ parameters.settingsPath }}" `
+      -artifactory_user "${{ parameters.artifactory_user }}" `
+      -artifactory_token "${{ parameters.artifactory_token }}"
+    displayName: mvn clean package
+    workingDirectory: ${{ parameters.workingDirectory }}

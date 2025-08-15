@@ -1,0 +1,24 @@
+parameters:
+  - name: snykApiToken
+    type: string
+    default: ''
+
+  # The directory where the .snyk-tags file is located
+  # Default value: the root of the repository
+  - name: workingDirectory
+    type: string
+    default: '.'
+  - name: pathToScripts
+    type: string
+    default: $(Pipeline.Workspace)/s/templates/scripts
+
+# === Steps (don't touch) ===
+steps:
+  - bash: |
+      npx zx ${{ parameters.pathToScripts }}/snyk/updateSnykProps.mjs
+    name: updateSnykProps
+    displayName: Update Snyk Properties
+    workingDirectory: ${{ parameters.workingDirectory }}
+    continueOnError: true # Continue on error to not break the pipeline. It is not a critical step.
+    env:
+      SNYK_API_TOKEN: ${{ parameters.snykApiToken }}

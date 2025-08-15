@@ -1,0 +1,128 @@
+# Azure Pipelines yaml Schema: https://docs.microsoft.com/en-us/azure/devops/pipelines/yaml-schema/?view=azure-pipelines 
+parameters:
+- name: environmentName
+  type: string
+
+stages:
+- stage: plan_${{ parameters.environmentName }}
+#  Only deploy on main branch
+  condition: eq(variables['Build.SourceBranch'], 'refs/heads/main')
+  # The following variables are required for the stage to run.
+  # Preferably, load variables from files (if they are no secret) instead of variable groups due to versioning.
+  variables:
+  # Environment specific variables
+  - template: ../variables/${{ parameters.environmentName }}.yml
+  # Generic variables applicable for all stages
+  - template: ../variables/vars.yml
+
+  #
+  # You can use a pre-defined template for a Terraform plan. This requires .tfvar files.
+  #
+  # jobs:
+  # # Use the terraform-plan.job-template from the templates repo here
+  # - template: /jobs/terraform/terraform-plan.job-template.yml@templates
+  #   parameters:
+  #     # Required, no default values are provided by the template.
+  #     environmentName: ${{ parameters.environmentName }}
+  #     remoteState: true
+  #     storageAccountName: ${{ variables.tfStateAccountName }}
+  #     storageAccountKey: $(BACKENDSTORAGEKEY)
+  #     stateFileName: "${{ parameters.environmentName }}.${{ variables.projectName }}.tfstate"
+  #     planOutputName: "${{ parameters.environmentName }}.plan"
+  #     # Optional, please check the template if the default values fit for you. If not, you can override them here.
+  #     templatesRepoName: templates
+  #     terraformPath: $(Build.Repository.LocalPath)/$(Build.Repository.Name)/main
+  #     terraformVariablesPath: $(Build.Repository.LocalPath)/$(Build.Repository.Name)/environments
+  #     AzureDevOpsPAT: $(PATTOKEN)
+  #     ARMClientID: $(ARMCLIENTID)
+  #     ARMClientSecret: $(ARMCLIENTSECRET)
+  #     ARMSubscriptionID: $(ARMSUBSCRIPTIONID)
+  #     ARMTenantID: $(ARMTENANTID)
+  #     artifactoryUsername: $(ARTIFACTORYUSERNAME)
+  #     artifactoryToken: $(ARTIFACTORYTOKEN)
+
+  #
+  # Or you can use this custom step to leverage YAML files for the environment configuration
+  #
+  jobs:
+  - job: plan_${{ parameters.environmentName }}
+    displayName: "Terraform Plan for ${{ parameters.environmentName }}"
+    steps:
+    - template: /steps/prep-templates.yml@templates
+      
+    - template: /steps/terraform/terraform-init.yml@templates
+      parameters:
+        remoteState: true
+        storageAccountName: ${{ variables.tfStateAccountName }}
+        storageAccountKey: $(BACKENDSTORAGEKEY)
+        stateFilename: "${{ parameters.environmentName }}.tfstate"
+        terraformPath: $(Build.Repository.LocalPath)/$(Build.Repository.Name)
+        AzureDevOpsPAT: $(PATTOKEN)
+        ARMClientID: $(ARMCLIENTID)
+        ARMClientSecret: $(ARMCLIENTSECRET)
+        ARMSubscriptionID: $(ARMSUBSCRIPTIONID)
+        ARMTenantID: $(ARMTENANTID)
+    
+    - powershell: |
+        Import-Module -Name "$(Build.Repository.LocalPath)/templates/scripts/terraform/terraform-utils.psm1"
+
+        Write-Host "Running Terraform plan in $(pwd)"
+
+        terraform plan `
+          -var "environment=${{ parameters.environmentName }}" `
+          -out="$(Build.ArtifactStagingDirectory)/${{ parameters.environmentName }}.plan"
+
+        Write-Host "Plan saved to $(Build.ArtifactStagingDirectory)/${{ parameters.environmentName }}.plan"
+      env:
+        ARM_CLIENT_ID: $(ARMCLIENTID)
+        ARM_CLIENT_SECRET: $(ARMCLIENTSECRET)
+        ARM_TENANT_ID: $(ARMTENANTID)
+        ARM_SUBSCRIPTION_ID: $(ARMSUBSCRIPTIONID)
+        # Secrets are exposed to Terraform using environment variables
+        # TF_VAR_artifactory_username: $(artifactory_user)
+        # TF_VAR_artifactory_token: $(artifactory_token)
+      displayName: "Terraform Plan"
+      workingDirectory: $(Build.Repository.LocalPath)/$(Build.Repository.Name)
+
+    # Publish the terraform plan as an pipeline artifact to be consumed by the next stage.
+    - task: PublishPipelineArtifact@1
+      inputs:
+        targetPath: '$(Build.ArtifactStagingDirectory)'
+        artifact: '${{ parameters.environmentName }}-plan'
+        publishLocation: 'pipeline'
+
+- stage: apply_${{ parameters.environmentName }}
+  dependsOn: plan_${{ parameters.environmentName }}
+  #  Only deploy on main branch
+  condition: |
+    and
+    (
+      eq(variables['Build.SourceBranch'], 'refs/heads/main'),
+      in(dependencies.plan_${{ parameters.environmentName }}.result, 'Succeeded')
+    )
+  variables:
+  - template: ../variables/${{ parameters.environmentName }}.yml
+  - template: ../variables/vars.yml
+  
+  jobs:
+  - template: /jobs/terraform/terraform-apply.job-template.yml@templates
+    parameters:
+      # Required, no default values are provided by the template.
+      environmentName: ${{ parameters.environmentName }}
+      remoteState: true
+      storageAccountName: ${{ variables.tfStateAccountName }}
+      storageAccountKey: $(BACKENDSTORAGEKEY)
+      stateFileName: "${{ parameters.environmentName }}.tfstate"
+      # Optional, please check the template if the default values fit for you. If not, you can override them here.
+      templatesRepoName: templates
+      terraformPath: $(Build.Repository.LocalPath)/$(Build.Repository.Name)
+      terraformVariablesPath: $(Build.Repository.LocalPath)/$(Build.Repository.Name)/environments
+      AzureDevOpsPAT: $(PATTOKEN)
+      ARMClientID: $(ARMCLIENTID)
+      ARMClientSecret: $(ARMCLIENTSECRET)
+      ARMSubscriptionID: $(ARMSUBSCRIPTIONID)
+      ARMTenantID: $(ARMTENANTID)
+      artifactoryUsername: $(ARTIFACTORYUSERNAME)
+      artifactoryToken: $(ARTIFACTORYTOKEN)
+
+

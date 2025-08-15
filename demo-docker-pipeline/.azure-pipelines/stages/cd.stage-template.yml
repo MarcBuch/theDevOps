@@ -1,0 +1,153 @@
+# Azure Pipelines yaml Schema: https://docs.microsoft.com/en-us/azure/devops/pipelines/yaml-schema/?view=azure-pipelines 
+parameters:
+- name: environmentName
+  type: string
+  displayName: The name of the environment this stage template running on. Requires a file called <env>.yml in the variables folder and an environment in ADOS with the same name.
+
+
+stages:
+- stage: ${{ parameters.environmentName }}
+  # The following variables are required for the stage to run.
+  # Preferably, load variables from files (if they are no secret) instead of variable groups due to versioning.
+  variables:
+  # Environment specific variables. 
+  - template: ../variables/${{ parameters.environmentName }}.yml@self
+  # Generic variables applicable for all stages
+  - template: ../variables/vars.yml@self
+  jobs:
+  # Use a deployment job to access the underlying environment containing manual approvals
+  # https://docs.microsoft.com/en-us/azure/devops/pipelines/yaml-schema/jobs-deployment-strategy-run-once?view=azure-pipelines
+  - deployment: DeployImageTo${{ parameters.environmentName }}
+    displayName: Build and Deploy the Artifact to the ${{ parameters.environmentName }} Environment
+    # Name of the ADOS environment to use. Requires an environment with the same name to exist.
+    environment: ${{ parameters.environmentName }}
+    strategy:
+      runOnce:
+        deploy:
+          steps:
+          # checkout this repo
+          - checkout: self
+          # checkout templates repo as defined above
+          - checkout: templates
+          # run necessary preparations for this job
+          - bash: |
+              chmod -R +x templates/
+  
+            name: PrepEnv
+            workingDirectory: $(Build.Repository.LocalPath)
+  
+          # Download the Pipeline Artifacts uploaded by the CI pipeline to access the correct package name and version
+          # https://docs.microsoft.com/en-us/azure/devops/pipelines/tasks/utility/download-pipeline-artifact?view=azure-devops
+          - task: DownloadPipelineArtifact@2
+            displayName: 'Download Pipeline Artifacts'
+            # This step should only be executed if the pipeline was triggered by the CI pipeline
+            condition: ${{ eq(variables['Build.Reason'], 'ResourceTrigger') }}
+            inputs:
+              buildType: 'specific'
+              # ID of the project on Azure DevOps
+              project: '00821a31-9c12-4c77-aae5-bbbcae9bdae7' # add the ID here, e.g. by copying it from UI edit function
+              # ID of the ci pipeline
+              definition: '68' # add the ID of the pipeline here, it can e.g. be retrieved from the URL
+              # A boolean specifying whether to download artifacts from a triggering build.
+              specificBuildWithTriggering: true
+              targetPath: $(Build.ArtifactStagingDirectory)
+                  
+          # Set the correct package name and version based on the passed values.
+          # For CI triggered run: use downloaded artifacts from the previous step
+          # For manual triggered run: use the values from the pipeline variables
+          - powershell: |
+
+              # if CI pipeline triggered this run
+              if("${{ variables['Build.Reason'] }}" -eq "ResourceTrigger") {
+
+                Write-Host "Resource triggered, set variables from Artifacts in $(Build.ArtifactStagingDirectory)"
+                $dockerVersionFromArtifact = cat $(Build.ArtifactStagingDirectory)/CI.CIJob/versionTag.txt
+
+                Write-Host "Set versionTag to $dockerVersionFromArtifact"
+                echo "##vso[task.setVariable variable=versionTag;isOutput=true]$dockerVersionFromArtifact"
+
+              }
+              # if manual trigger
+              else {
+                # abort if no value was set for version in UI
+                if (${env:DOCKERTAGFROMUI} -eq 'none') {
+                  Write-Host "Error: Version Tag was not set in the CLI when manually triggering the pipeline."
+                  exit 1
+                }  
+
+                echo "Set docker tag to ${env:DOCKERTAGFROMUI}"
+                echo "##vso[task.setVariable variable=versionTag;isOutput=true]${env:DOCKERTAGFROMUI}"
+
+              }
+
+            displayName: Set variables for DockerTagFromUI
+            name: setVariables
+
+          - powershell: |
+
+              templates/scripts/docker/docker-login.ps1 `
+                -docker_username "$env:ARTIFACTORY_USER" `
+                -docker_password "$env:ARTIFACTORY_TOKEN"
+
+              templates/scripts/docker/docker-pull.ps1 `
+                -docker_full_image_name "${{ variables.DockerRegistry }}/${{ variables.DockerRepository }}/${{ variables.DockerImage }}:$(setVariables.versionTag)"
+
+            env:
+              ARTIFACTORY_USER: $(artifactory_user)
+              ARTIFACTORY_TOKEN: $(artifactory_token)
+            displayName: Pull Docker Image
+            workingDirectory: $(Build.Repository.LocalPath)
+
+          # Set the correct environment specific variables for the current environment
+          # Remove if not required or implement correct behavior here
+          - bash: |
+
+              echo "Setting the correct variables for ${{ parameters.environmentName }}"
+
+            displayName: Set the correct variables for ${{ parameters.environmentName }}
+
+          - task: AzureRmWebAppDeployment@4
+            inputs:
+              ConnectionType: AzureRM
+              azureSubscription: ${{ variables.serviceConnectionName }}
+              appType: webAppContainer
+              WebAppName: ${{ variables.AppServiceName }}
+              DockerNamespace: ${{ variables.DockerRegistry }}/${{ variables.DockerRepository }}
+              DockerRepository: ${{ variables.DockerImage }}
+              DockerImageTag: $(setVariables.versionTag)
+            displayName: Deploy to App Service
+
+          # Add currently deployed version to the according file and push these changes back to the repository
+          - powershell: |
+
+              # Consider: Check if using main branch here causes any issues or if we want to switch to a different one
+              Write-Host "Checkout current branch $(Build.SourceBranch)"
+              $(Build.Repository.LocalPath)/templates/scripts/git/invoke-git-checkout.ps1 `
+                -BranchToCheckout "$(Build.SourceBranch)"
+
+              Write-Host "Create/update file with currently installed version on ${{ parameters.environmentName }}"
+              echo $(setVariables.versionTag) > .azure-pipelines/deployedVersions/${{ parameters.environmentName }}.txt
+
+              Write-Host "Commit and push changes"
+              $(Build.Repository.LocalPath)/templates/scripts/git/invoke-git-add-and-commit.ps1 `
+                -message "Update deployed version for ${{ parameters.environmentName }} in build $(Build.BuildNumber)"
+
+              $(Build.Repository.LocalPath)/templates/scripts/git/invoke-git-push.ps1
+
+            env:
+              SYSTEM_ACCESSTOKEN: $(System.AccessToken)
+            displayName: Create/update file with currently installed version on ${{ parameters.environmentName }}
+            workingDirectory: $(Build.Repository.LocalPath)/$(Build.Repository.Name)
+
+          # Add a git tag with the newly release version if addGitTag == true and versionTag is set
+          - powershell: |
+
+              $(Build.Repository.LocalPath)/templates/scripts/git/invoke-git-update-tags.ps1 `
+                -uniqueTag "$(setVariables.versionTag)" `
+                -systemAccesstoken "$env:SYSTEM_ACCESSTOKEN" `
+                -sourceBranch "$env:BUILD_SOURCEBRANCH"
+            env:
+              SYSTEM_ACCESSTOKEN: $(System.AccessToken)
+            displayName: Update Git Tags
+            condition: and(succeeded(), variables['addGitTag'], ne(variables['setVariables.versionTag'], 'none'))
+            workingDirectory: $(Build.Repository.LocalPath)/$(Build.Repository.Name)

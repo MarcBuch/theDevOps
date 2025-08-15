@@ -1,0 +1,68 @@
+# The git-tag job template uses the version.json file to set a git tag. **Will make a git commit!**
+#
+# Requires:
+# - glob_pipeline-templates/templates needs to be available in the pipeline.
+
+
+parameters:
+
+- name: templatesRepoName
+  type: string
+  default: templates
+
+- name: versionFileName
+  type: string
+  default: version.json
+
+- name: versionFilePath
+  type: string
+  default: $(Build.Repository.LocalPath)/$(Build.Repository.Name)
+
+- name: commitMessage
+  type: string
+  default: "Update version in build $(Build.BuildNumber)"
+
+jobs:
+- job: SetGitTag
+  displayName: Setting new Git Tag
+  steps:
+
+  - checkout: self
+  - checkout: ${{ parameters.templatesRepoName }}
+
+  # Make all scripts in the template repository executable
+  - bash: |
+      chmod -R +x .
+    name: PrepEnv
+    workingDirectory: $(Build.Repository.LocalPath)/${{ parameters.templatesRepoName }}
+
+  - powershell: |
+      # We are relying on the check in the CI pipeline here that the version file is in place and has the needed content.
+
+      # Git checkout
+      Write-Host "Checkout current branch $(Build.SourceBranch)"
+      $(Build.Repository.LocalPath)/templates/scripts/git/invoke-git-checkout.ps1 `
+        -BranchToCheckout "$(Build.SourceBranch)"
+        
+      Write-Host "Update patch to BuildID"
+      $version = Get-Content ${{ parameters.versionFileName }} | ConvertFrom-Json
+      $version.patch = "$(Build.BuildId)"
+
+      $version | ConvertTo-Json | Set-Content ${{ parameters.versionFileName }}
+
+      # Git Commit
+      $(Build.Repository.LocalPath)/${{ parameters.templatesRepoName }}/scripts/git/invoke-git-add-and-commit.ps1 `
+        -message "${{ parameters.commitMessage }}"   
+
+      # Set Git Tag
+      $tag = "$($version.major).$($version.minor).$($version.patch)"
+      Write-Host "Set Git Tag $tag"
+      $(Build.Repository.LocalPath)/${{ parameters.templatesRepoName }}/scripts/git/invoke-git-update-tags.ps1 `
+        -uniqueTag $tag `
+        -systemAccesstoken "$env:SYSTEM_ACCESSTOKEN" `
+        -sourceBranch "$env:BUILD_SOURCEBRANCH"
+    env:
+      SYSTEM_ACCESSTOKEN: $(System.AccessToken)
+    name: GitTag
+    displayName: "Set Git Tag"
+    workingDirectory: ${{ parameters.versionFilePath }}

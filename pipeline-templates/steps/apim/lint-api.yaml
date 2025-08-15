@@ -1,0 +1,93 @@
+parameters:
+  # Base folder where the projects files can be found. Will be applied to all paths.
+  - name: projectBasePath
+    type: string
+
+  # Path to the API configuration JSON file used to update or create the API specification.
+  - name: apiConfigPath
+    type: string
+
+  # Azure Resource Manager (ARM) Client ID for authentication.
+  # Used to obtain an access token to authorize API requests.
+  - name: clientId
+    type: string
+
+  # ARM Client Secret corresponding to the Client ID.
+  # Used as the credential in the token request.
+  - name: clientSecret
+    type: string
+
+  # Scope for the token request.
+  - name: scope
+    type: string
+    default: api://d301254f-534d-48b6-99f4-ccbbd28216aa/.default
+
+  # URL endpoint for requesting the token.
+  - name: tokenUrl
+    type: string
+    default: https://login.microsoftonline.com/8c7a02b0-b409-4a14-8332-6772575f453b/oauth2/v2.0/token
+
+  # Base URL for the API specification repository endpoint.
+  # Defaults to the internal development environment URL if not overridden.
+  - name: asrUrl
+    type: string
+    default: https://api-internal.sartorius.com/api-spec-repository
+
+  - name: pathToScripts
+    type: string
+    default: $(Pipeline.Workspace)/s/templates/scripts
+
+  - name: lintingResultsFile
+    type: string
+    default: lint-results.xml
+
+    # Flag to determine if the linting step should fail the pipeline on errors.
+  - name: failOnError
+    type: boolean
+    default: true
+
+steps:
+  # Step 1: Obtain Access Token
+  - powershell: |
+      ${{ parameters.pathToScripts }}/apim/apim-authenticate.ps1 `
+        -client_id $env:clientId `
+        -client_secret $env:clientSecret `
+        -scope $env:scope `
+        -token_variable_name ACCESS_TOKEN `
+        -token_url $env:tokenUrl
+    displayName: 'Generating Access Token'
+    env:
+      scope: ${{ parameters.scope }}
+      clientId: ${{ parameters.clientId }}
+      clientSecret: ${{ parameters.clientSecret }}
+      tokenUrl: ${{ parameters.tokenUrl }}
+  - powershell: |
+      & ${{ parameters.pathToScripts }}/apim/apim-lint-api.ps1 `
+        -auth_token $env:authToken `
+        -api_config_file $env:apiConfigPath `
+        -project_base_path $env:projectBasePath `
+        -output_file $env:lintingResultsFile
+      
+      $result = $LASTEXITCODE
+      
+      if ($result -ne 0 -and $env:failOnError -eq 'true') {
+        Write-Error "Linting failed with exit code $result. Please check the linting results."
+        exit 1
+      }
+      Write-Host "Linting completed successfully with exit code $result."
+      exit 0
+    displayName: 'Lint API'
+    env:
+      authToken: $(ACCESS_TOKEN)
+      apiConfigPath: ${{ parameters.apiConfigPath }}
+      projectBasePath: ${{ parameters.projectBasePath }}
+      lintingResultsFile: ${{ parameters.lintingResultsFile }}
+      failOnError: ${{ parameters.failOnError }}
+  - task: PublishTestResults@2
+    displayName: 'Publish Lint Results'
+    condition: succeededOrFailed()
+    inputs:
+      testResultsFormat: 'JUnit'
+      testResultsFiles: "$(System.DefaultWorkingDirectory)/${{ parameters.lintingResultsFile }}"
+      testRunTitle: 'API Lint Results'
+      failOnFailedTests: true

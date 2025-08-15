@@ -1,0 +1,74 @@
+################################################################################
+# A step to parse a .snyk-tags file for project properties and tags for Snyk.
+#
+# A .snyk-tags file is a YAML file that contains the following properties. 
+# No spaces are allowed. Use dashes ( - ) to link names:
+#
+# environment: frontend | backend | internal | external | mobile | saas | onprem | hosted | distributed
+# businessCriticality: low | medium | high | critical
+# lifecycle: sandbox|  development | production.
+# tags: a list of tags. Mandatory are: Division, Department, Team, PO.
+#   -  division: lps | bps | support-functions
+#   -  department: it (name of the main department in the division)
+#   -  team: platform-engineering (name of your direct team where part of)
+#   -  po: marc-buchardt (name of the product owner)
+#   -  product: (name of the product)
+#
+# Output
+# The step will output the following variables (that are used in the snyk scan step template):
+# - snykTags.ENVIRONMENT
+# - snykTags.BUSINESS_CRITICALITY
+# - snykTags.LIFECYCLE
+# - snykTags.TAGS
+#
+# Parameters: see comments in code below
+################################################################################
+
+parameters:
+  # === Required parameters ===
+  # none
+
+
+  # === Optional parameters ===
+
+  # The name of the .snyk-tags file where the project tags are defined
+  # Default value: .snyk-tags
+  - name: filename
+    type: string
+    default: ".snyk-tags"
+
+  # The directory where the .snyk-tags file is located
+  # Default value: the root of the repository
+  - name: workingDirectory
+    type: string
+    default: "."
+
+
+# === Steps (don't touch) ===
+steps:
+  - bash: |
+      if [ -f "${{ parameters.filename }}" ]; then
+        ENVIRONMENT=$(yq '.environment' ${{ parameters.filename }} | tr '[:upper:]' '[:lower:]')
+        echo "##vso[task.setvariable variable=ENVIRONMENT;isoutput=true]$ENVIRONMENT"
+        BUSINESS_CRITICALITY=$(yq '.businessCriticality' ${{ parameters.filename }} | tr '[:upper:]' '[:lower:]')
+        echo "##vso[task.setvariable variable=BUSINESS_CRITICALITY;isoutput=true]$BUSINESS_CRITICALITY"
+        LIFECYCLE=$(yq '.lifecycle' ${{ parameters.filename }} | tr '[:upper:]' '[:lower:]')
+        echo "##vso[task.setvariable variable=LIFECYCLE;isoutput=true]$LIFECYCLE"
+
+        if [ $(yq '.tags | length' ${{ parameters.filename }}) -le 10 ]; then
+          echo "Using tags from ${{ parameters.filename }}"
+          # Extract the key=value pairs of each tag and join them into a single comma-separated string with correct snyk syntax
+          TAGS=$(yq '.tags' ${{ parameters.filename }} | yq 'map(to_entries | .[].key + "=" + .[].value) | join(",")' | tr '[:upper:]' '[:lower:]')
+          echo "##vso[task.setvariable variable=TAGS;isoutput=true]$TAGS"
+
+        elif [ $(yq '.tags | length' ${{ parameters.filename }}) -gt 10 ]; then
+          echo "Using first 10 tags from ${{ parameters.filename }}"
+          echo "##vso[task.setvariable variable=TAGS;isoutput=true]$(yq '.tags.[:10] | join(",")' ${{ parameters.filename }} | tr '[:upper:]' '[:lower:]')"
+        fi
+      else
+        echo "No ${{ parameters.filename }} file found"
+        echo "##vso[task.setvariable variable=TAGS;isoutput=true]"
+      fi
+    name: snykTags
+    displayName: Generate Snyk Tags
+    workingDirectory: ${{ parameters.workingDirectory }}

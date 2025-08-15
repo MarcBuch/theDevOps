@@ -1,0 +1,36 @@
+# Azure Pipelines yaml Schema: https://docs.microsoft.com/en-us/azure/devops/pipelines/yaml-schema/?view=azure-pipelines 
+resources:
+  # check out the templates repository from the https://dev.azure.com/sartorius/glob_pipeline-templates/_git/templates
+  repositories:
+    # name for referencing this resource later on
+    - repository: templates
+      type: git
+      # Service connection that will be used to access the ADOS organization
+      endpoint: sc-ados-sartorius-glob_pipeline-templates-git-read
+      # The name of the project repository
+      name: glob_pipeline-templates/templates
+      ref: "refs/tags/0.2"
+
+# There are some predefined images located here: https://brm.sartorius.com/ui/repos/tree/General/sartorius__glob_sw-enabling-docker-prod-local
+# They are created using this repo: https://dev.azure.com/sartorius/glob_sw-enabling/_git/dockerfiles_build (still on branch feature/DT-3388 right now)
+#resources:
+#  containers:
+#    - container: sonar-scan
+#      image: brm.sartorius.com/sartorius__glob_sw-enabling-docker/sonar-scanner-cli:latest
+#      endpoint: sc-artifactory
+
+trigger:
+- feature/*
+- main
+# also triggered on PRs
+
+pool:
+  # See a list of the Microsoft Azure pools here: https://docs.microsoft.com/en-us/azure/devops/pipelines/agents/hosted?view=azure-devops&tabs=yaml
+  vmImage: ubuntu-20.04
+
+stages:
+- template: stages/ci.stage-template.yml@self
+  parameters:
+    # enablePush only for main branch, otherwise set to false
+    enablePush: ${{ eq(variables['Build.SourceBranch'], 'refs/heads/main') }}
+    runCITests: ${{ ne(variables['Build.SourceBranch'], 'refs/heads/main') }}

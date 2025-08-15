@@ -1,0 +1,75 @@
+parameters:
+- name: templatesRepoName
+  displayName: (Optional) can be used to set the name for the glob_pipeline-templates repository.
+  type: string
+  default: templates
+
+- name: terraformPath
+  displayName: (Optional) sets the path to your Terraform files.
+  type: string
+  default: $(Build.Repository.LocalPath)/$(Build.Repository.Name)/main
+
+- name: ARMClientID
+  displayName: (Optional) sets the client ID to login to Azure.
+  type: string
+  default: $(ARMCLIENTID)
+
+- name: ARMClientSecret
+  displayName: (Optional) sets the client secret to login to Azure.
+  type: string
+  default: $(ARMCLIENTSECRET)
+
+- name: ARMTenantID
+  displayName: (Optional) sets the tenant ID to login to Azure.
+  type: string
+  default: $(ARMTENANTID)
+
+- name: ARMSubscriptionID
+  displayName: (Optional) sets the subscription ID to login to Azure.
+  type: string
+  default: $(ARMSUBSCRIPTIONID)
+
+- name: artifactoryUsername
+  displayName: (Optional) sets the username to login to Artifactory.
+  type: string
+  default: $(ARTIFACTORYUSERNAME)
+
+- name: artifactoryToken
+  displayName: (Optional) sets the token to login to Artifactory.
+  type: string
+  default: $(ARTIFACTORYTOKEN)
+
+- name: planFilePath
+  displayName: (Required) sets the file path of the Terraform plan.
+  type: string
+
+- name: planFileName
+  displayName: (Required) sets the file name of the Terraform plan.
+  type: string
+
+- name: enableTelemetry
+  displayName: (Optional) sets the telemetry flag to enable or disable telemetry.
+  type: boolean
+  default: true
+
+steps:
+  - template: /steps/telemetry/report-telemetry.yml@templates
+    parameters:
+      templateName: terraform-apply
+      enableTelemetry: ${{ parameters.enableTelemetry }}
+
+  - powershell: |
+      Import-Module -Name "$(Build.Repository.LocalPath)/templates/scripts/terraform/terraform-utils.psm1"
+
+      Write-Host "Apply the plan from ${{ parameters.planFilePath }}/${{ parameters.planFileName }}"
+      terraform apply ${{ parameters.planFilePath }}/${{ parameters.planFileName }}
+    env:
+      ARM_CLIENT_ID: ${{ parameters.ARMClientID }}
+      ARM_CLIENT_SECRET: ${{ parameters.ARMClientSecret }}
+      ARM_TENANT_ID: ${{ parameters.ARMTenantID }}
+      ARM_SUBSCRIPTION_ID: ${{ parameters.ARMSubscriptionID }}
+      TF_VAR_artifactory_token: ${{ parameters.artifactoryUsername }}
+      TF_VAR_artifactory_user: ${{ parameters.artifactoryToken }}
+    name: TerraformApply
+    displayName: "Terraform Apply"
+    workingDirectory: ${{ parameters.terraformPath }}

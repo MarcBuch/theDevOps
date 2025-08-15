@@ -1,0 +1,66 @@
+parameters:
+- name: artifactoryUser
+  type: string
+- name: artifactoryToken 
+  type: string
+- name: DockerFullImageName  
+  type: string
+- name: DockerBuildContext
+  type: string
+- name: DockerBuildArgs 
+  type: string
+  default: --build-arg ARTIFACTORY_USER=$env:ARTIFACTORY_USER --build-arg ARTIFACTORY_PWD=$env:ARTIFACTORY_TOKEN
+- name: enableCaching
+  type: boolean
+  default: false
+- name: DockerImagesToCache
+  type: string
+  default: none
+- name: pathToScripts
+  type: string
+  default: $(Pipeline.Workspace)/s/templates/scripts
+- name: enableTelemetry
+  type: boolean
+  default: true
+  
+steps:
+- template: /steps/telemetry/report-telemetry.yml@templates
+  parameters:
+    templateName: docker-build
+    enableTelemetry: ${{ parameters.enableTelemetry }}
+
+# caching described here: https://docs.microsoft.com/en-us/azure/devops/pipelines/release/caching?view=azure-devops#docker-images
+- task: Cache@2
+  displayName: Cache task
+  inputs:
+    key: 'docker | "$(Agent.OS)" | "${{ parameters.DockerImagesToCache }}"'
+    path: $(Pipeline.Workspace)/docker
+    cacheHitVar: CACHE_RESTORED
+  condition: and(succeeded(), ${{ parameters.enableCaching }}) 
+    
+- script: |
+
+    docker load -i $(Pipeline.Workspace)/docker/cache.tar
+  displayName: Docker restore
+  condition: and(not(canceled()), eq(variables.CACHE_RESTORED, 'true'), ${{ parameters.enableCaching }})
+
+- powershell: |
+
+    # Login to Artifactory
+    ${{ parameters.pathToScripts }}/docker/docker-login.ps1 -docker_username $env:ARTIFACTORY_USER -docker_password $env:ARTIFACTORY_TOKEN
+
+    # Build Docker image
+    ${{ parameters.pathToScripts }}/docker/docker-build.ps1 -docker_full_image_name ${{ parameters.DockerFullImageName }} -docker_build_context ${{ parameters.DockerBuildContext }} -docker_build_args "${{ parameters.DockerBuildArgs }}"
+  env:
+    ARTIFACTORY_USER: $(${{ parameters.artifactoryUser }})
+    ARTIFACTORY_TOKEN: $(${{ parameters.artifactoryToken }})
+  displayName: "Docker build"
+
+- script: |
+
+    mkdir -p $(Pipeline.Workspace)/docker
+
+    docker save -o $(Pipeline.Workspace)/docker/cache.tar ${{ parameters.DockerImagesToCache }}
+  displayName: Docker save
+  condition: and(not(canceled()), or(failed(), ne(variables.CACHE_RESTORED, 'true')), ${{ parameters.enableCaching }})
+  

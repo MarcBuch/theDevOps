@@ -1,0 +1,180 @@
+################################################################################
+# A step template to run collect Snyk tags from a .snyk-tags file and run a Snyk scan.
+#
+# Prerequisiste:
+# - .snyk-tags file in the root of the repository
+# - Snyk service connection (using the org ID which can be retrieved in the Snyk UI)
+#
+# Parameters: see comments in code below
+################################################################################
+
+parameters:
+  # === Required parameters ===
+  # The Snyk organization as string
+  # Possible values: sartorius | sartorius-sca | sartorius-bps | sartorius-bps-umetrics | sartroius-bps-royston | sartorius-lps
+  - name: organization
+    type: string
+
+  # === Optional parameters ===
+
+  # Default values can be overwritten if needed in all cases
+
+  # The working directory to run the Snyk scan from
+  # Default value: the root of the repository
+  - name: workingDirectory
+    type: string
+    default: '.'
+
+  # The name of the service connection to use for the Snyk scan
+  # Default value: 'SnykServiceConnection'
+  - name: serviceConnection
+    type: string
+    default: 'SnykServiceConnection'
+
+  # The display name of the project in the Snyk UI (default is the name of the repository).
+  # This can't be used for mono-repos!
+  # Default value: name of the repository
+  - name: projectName # can not be used in mono repo
+    type: string
+    default: $(System.TeamProject)/$(Build.Repository.Name)
+
+  # The type of test to run
+  # Default value: app (possible values: app | container)
+  - name: testType
+    type: string
+    default: app
+
+  # When to monitor the project
+  # Default value: always (possible values: always | onIssuesFound | never)
+  - name: monitorWhen
+    type: string
+    default: always
+
+  # Whether to fail the build on issues (this depends on the severity threshold)
+  # Default value: false (possible values: true | false)
+  - name: failOnIssues
+    type: boolean
+    default: false
+
+  # The severity threshold to fail the build on (only needed when failOnIssues parameter is set true)
+  # Default value: low (possible values: low | medium | high | critical)
+  - name: severityThreshold
+    type: string
+    default: 'low'
+
+  # This parameter is used to choose whether the repo is a monorepo or not.
+  # A monorepo (monolithic repository) is a software development strategy where code for many projects is stored in the same repository,
+  # facilitating code sharing, dependency management, and collaboration across teams.
+  # This parameter allows to define the depth of the snyk scan to discover the different subfolders of the different projects.
+  # Default value: false (possible values: true | false)
+  - name: monoRepo
+    type: boolean
+    default: false
+
+  # needed for wcms, possible values are "simple", "mono" and "mavenAggregate".
+  - name: repositoryType
+    type: string
+    default: 'simple'
+
+  # Build Parameters for maven or npm for example to use --install, exclude maven packages, insert artifactory credentials
+  - name: buildParameters
+    type: string
+    default: ''
+
+  # test directory if you only want to scan a certain directory of your Project
+  - name: testDirectory
+    type: string
+    default: ''
+
+  # Docker image name
+  - name: dockerImageName
+    type: string
+    default: ''
+
+  # Docker file path, including filename
+  - name: dockerfilePath
+    type: string
+    default: ''
+
+  # API Token for Snyk, used by snyk-update-props.
+  - name: snykApiToken
+    type: string
+    default: ''
+
+  # Enable telemetry
+  - name: enableTelemetry
+    type: boolean
+    default: true
+
+# === Steps (don't touch) ===
+steps:
+  - template: /steps/telemetry/report-telemetry.yml@templates
+    parameters:
+      templateName: snyk-scan
+      enableTelemetry: ${{ parameters.enableTelemetry }}
+
+  - template: /steps/snyk/snyk-tag-generator.yml@templates
+    parameters:
+      workingDirectory: ${{ parameters.workingDirectory }}
+
+  # Task for small repos
+  - task: SnykSecurityScan@1
+    displayName: Snyk Security Scan
+    condition: ${{ and(eq(parameters.repositoryType, 'simple'), eq(parameters.monoRepo, false), eq(parameters.testType, 'app'))  }}
+    inputs:
+      serviceConnectionEndpoint: ${{ parameters.serviceConnection }}
+      organization: ${{ parameters.organization }}
+      projectName: ${{ parameters.projectName }}
+      testType: ${{ parameters.testType }}
+      monitorWhen: ${{ parameters.monitorWhen }}
+      failOnIssues: ${{ parameters.failOnIssues }}
+      severityThreshold: ${{ parameters.severityThreshold }}
+      testDirectory: ${{ parameters.testDirectory }}
+      additionalArguments: --tags=$(snykTags.TAGS) --project-lifecycle=$(snykTags.LIFECYCLE) --project-environment=$(snykTags.ENVIRONMENT) --project-business-criticality=$(snykTags.BUSINESS_CRITICALITY)
+
+  # Task for mono repos
+  - task: SnykSecurityScan@1
+    displayName: Snyk Security Scan Mono Repo
+    condition: ${{ or(eq(parameters.repositoryType, 'mono'), eq(parameters.monoRepo, true))  }}
+    inputs:
+      serviceConnectionEndpoint: ${{ parameters.serviceConnection }}
+      organization: ${{ parameters.organization }}
+      testType: ${{ parameters.testType }}
+      monitorWhen: ${{ parameters.monitorWhen }}
+      failOnIssues: ${{ parameters.failOnIssues }}
+      severityThreshold: ${{ parameters.severityThreshold }}
+      testDirectory: ${{ parameters.testDirectory }}
+      additionalArguments: --tags=$(snykTags.TAGS) --project-lifecycle=$(snykTags.LIFECYCLE) --project-environment=$(snykTags.ENVIRONMENT) --project-business-criticality=$(snykTags.BUSINESS_CRITICALITY) --all-projects --detection-depth=7 ${{ parameters.buildParameters }}
+
+  # Task for mono repos and maven aggregate, special case for multi maven Projects
+  - task: SnykSecurityScan@1
+    displayName: Snyk Security Scan with Maven Aggregate
+    condition: ${{ eq(parameters.repositoryType, 'mavenAggregate') }}
+    inputs:
+      serviceConnectionEndpoint: ${{ parameters.serviceConnection }}
+      organization: ${{ parameters.organization }}
+      testType: ${{ parameters.testType }}
+      monitorWhen: ${{ parameters.monitorWhen }}
+      failOnIssues: ${{ parameters.failOnIssues }}
+      severityThreshold: ${{ parameters.severityThreshold }}
+      testDirectory: ${{ parameters.testDirectory }}
+      additionalArguments: --maven-aggregate-project --tags=$(snykTags.TAGS) --project-lifecycle=$(snykTags.LIFECYCLE) --project-environment=$(snykTags.ENVIRONMENT) --project-business-criticality=$(snykTags.BUSINESS_CRITICALITY) ${{ parameters.buildParameters }}
+
+  # Task for container scanning, only one container per task
+  - task: SnykSecurityScan@1
+    displayName: Snyk Security Scan for dockerfile
+    condition: ${{ eq(parameters.testType, 'container') }}
+    inputs:
+      serviceConnectionEndpoint: ${{ parameters.serviceConnection }}
+      organization: ${{ parameters.organization }}
+      testType: ${{ parameters.testType }}
+      monitorWhen: ${{ parameters.monitorWhen }}
+      failOnIssues: ${{ parameters.failOnIssues }}
+      severityThreshold: ${{ parameters.severityThreshold }}
+      dockerImageName: ${{ parameters.dockerImageName }}
+      dockerfilePath: ${{ parameters.dockerfilePath }}
+
+  - template: /steps/snyk/snyk-update-props.yml@templates
+    parameters:
+      workingDirectory: ${{ parameters.workingDirectory }}
+      snykApiToken: ${{ parameters.snykApiToken }}

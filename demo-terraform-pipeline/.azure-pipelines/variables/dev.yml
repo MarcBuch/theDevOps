@@ -1,0 +1,7 @@
+variables:
+- group: "kvsagdevtfdemobootstrap" # Change to your variable group name
+
+- name: environment
+  value: dev
+- name: tfStateAccountName
+  value: "stdevtfdemobootstrap" # Change to your storage account name

@@ -1,0 +1,31 @@
+# TODO: WIP - needs testing and redefinement
+# Documentation: https://docs.microsoft.com/en-us/azure/devops/pipelines/release/caching?view=azure-devops#maven
+parameters:
+- name: mavenCacheFolder
+  default: $(Pipeline.Workspace)/.m2/repository
+  type: string
+- name: pomXmlPath
+  default: "**/pom.xml"
+  type: string
+- name: enableCaching
+  default: true
+  type: boolean
+- name: enableTelemetry
+  type: boolean
+  default: true
+
+steps:
+- template: /steps/telemetry/report-telemetry.yml@templates
+  parameters:
+    templateName: maven-cache
+    enableTelemetry: ${{ parameters.enableTelemetry }}
+
+- task: Cache@2
+  inputs:
+    key: 'maven | "$(Agent.OS)" | ${{ parameters.pomXmlPath }}'
+    restoreKeys: |
+      maven | "$(Agent.OS)"
+      maven
+    path: ${{ parameters.mavenCacheFolder }}
+  condition: and(succeeded(), ${{ parameters.enableCaching }}) 
+  displayName: Cache Maven local repo

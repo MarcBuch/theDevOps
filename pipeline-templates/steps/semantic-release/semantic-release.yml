@@ -1,0 +1,45 @@
+# Run semantic-release in the specified working directory.
+# Plugins that are not bundeled with semantic release can be passed in using the plugins
+# array and will be installed before semantic release runs.
+# A releaserc file still has to be manually created.
+#
+# Usage example:
+# - template: steps/semantic-release/semantic-release.yml@templates
+#   parameters:
+#     workingDirectory: myPackage
+#     plugins:
+#       - "@semantic-release/changelog"
+#       - "@semantic-release/git"
+
+parameters:
+  - name: workingDirectory
+    type: string
+    default: "."
+  - name: plugins
+    type: object
+    default:
+      - semantic-release
+  - name: gitAuthorEmail
+    type: string
+    default: semantic-release-bot@sartorius.com
+  - name: gitCommitterEmail
+    type: string
+    default: semantic-release-bot@sartorius.com
+  - name: enableTelemetry
+    type: boolean
+    default: true
+
+steps:
+  - template: /steps/telemetry/report-telemetry.yml@templates
+    parameters:
+      templateName: semantic-release
+      enableTelemetry: ${{ parameters.enableTelemetry }}
+
+  - script: >
+      npx -p $SEMANTIC_RELEASE_PLUGINS semantic-release
+    workingDirectory: ${{ parameters.workingDirectory }}
+    env:
+      GIT_AUTHOR_EMAIL: ${{ parameters.gitAuthorEmail }}
+      GIT_COMMITTER_EMAIL: ${{ parameters.gitCommitterEmail }}
+      SEMANTIC_RELEASE_PLUGINS: ${{ join(' -p ',parameters.plugins) }}
+    displayName: Semantic Release

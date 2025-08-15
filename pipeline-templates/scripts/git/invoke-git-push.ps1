@@ -1,0 +1,2 @@
+Write-Output "git -c http.extraheader=`"AUTHORIZATION: bearer ${env:SYSTEM_ACCESSTOKEN}`" push origin HEAD:$($env:BUILD_SOURCEBRANCH)"
+git -c http.extraheader="AUTHORIZATION: bearer $($env:SYSTEM_ACCESSTOKEN)" push origin "HEAD:$($env:BUILD_SOURCEBRANCH)"

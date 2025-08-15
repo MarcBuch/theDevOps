@@ -1,0 +1,33 @@
+parameters:
+- name: artifactoryUser
+  type: string
+- name: artifactoryToken
+  type: string
+- name: npmRepository
+  type: string
+- name: npmScope
+  type: string
+- name: workingDirectory
+  type: string
+- name: pathToScripts
+  type: string
+  default: $(Pipeline.Workspace)/s/templates/scripts
+- name: enableTelemetry
+  type: boolean
+  default: true
+
+steps:
+- template: /steps/telemetry/report-telemetry.yml@templates
+  parameters:
+    templateName: npm-auth
+    enableTelemetry: ${{ parameters.enableTelemetry }}
+- powershell: |
+
+    # NPM Authenticate
+    ${{ parameters.pathToScripts }}/npm/npm-authenticate.ps1 -npm_repository ${{ parameters.npmRepository }} -npm_scope ${{ parameters.npmScope }} -artifactory_user $env:ARTIFACTORY_USER -artifactory_token $env:ARTIFACTORY_TOKEN
+
+  env:
+    ARTIFACTORY_TOKEN: ${{ parameters.artifactoryToken }}
+    ARTIFACTORY_USER: ${{ parameters.artifactoryUser }}
+  displayName: "npm auth"
+  workingDirectory: ${{ parameters.workingDirectory }}

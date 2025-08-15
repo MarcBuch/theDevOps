@@ -1,0 +1,76 @@
+parameters:
+- name: templatesRepoName
+  type: string
+  default: templates
+
+- name: terraformPath
+  type: string
+  default: $(Build.Repository.LocalPath)/$(Build.Repository.Name)/main
+
+- name: terraformVariablesPath
+  type: string
+  default: $(Build.Repository.LocalPath)/$(Build.Repository.Name)/environments
+
+- name: environmentName
+  type: string
+
+- name: outputPath
+  type: string
+  default: $(Build.ArtifactStagingDirectory)
+
+- name: outputFileName
+  type: string
+
+- name: ARMClientID
+  type: string
+  default: $(ARMCLIENTID)
+
+- name: ARMClientSecret
+  type: string
+  default: $(ARMCLIENTSECRET)
+
+- name: ARMTenantID
+  type: string
+  default: $(ARMTENANTID)
+
+- name: ARMSubscriptionID
+  type: string
+  default: $(ARMSUBSCRIPTIONID)
+
+- name: artifactoryUsername
+  type: string
+  default: $(ARTIFACTORYUSERNAME)
+
+- name: artifactoryToken
+  type: string
+  default: $(ARTIFACTORYTOKEN)
+
+- name: enableTelemetry
+  type: boolean
+  default: true
+
+steps:
+- template: /steps/telemetry/report-telemetry.yml@templates
+  parameters:
+    templateName: terraform-plan
+    enableTelemetry: ${{ parameters.enableTelemetry }}
+
+- powershell: |
+    Import-Module -Name "$(Build.Repository.LocalPath)/templates/scripts/terraform/terraform-utils.psm1"
+
+    Write-Host "Running Terraform plan in $(pwd)"
+
+    terraform plan `
+      -var-file="${{ parameters.terraformVariablesPath }}/${{ parameters.environmentName }}.tfvars" `
+      -out="${{ parameters.outputPath }}/${{ parameters.outputFileName }}"
+
+    Write-Host "Plan saved to ${{ parameters.outputPath }}/${{ parameters.outputFileName }}"
+  env:
+    ARM_CLIENT_ID: ${{ parameters.ARMClientID }}
+    ARM_CLIENT_SECRET: ${{ parameters.ARMClientSecret }}
+    ARM_TENANT_ID: ${{ parameters.ARMTenantID }}
+    ARM_SUBSCRIPTION_ID: ${{ parameters.ARMSubscriptionID }}
+    TF_VAR_artifactory_username: ${{ parameters.artifactoryUsername }}
+    TF_VAR_artifactory_token: ${{ parameters.artifactoryToken }}
+  displayName: "Terraform Plan"
+  workingDirectory: ${{ parameters.terraformPath }}

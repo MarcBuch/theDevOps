@@ -1,0 +1,140 @@
+resources:
+  repositories:
+    - repository: templates
+      type: git
+      endpoint: pat-ados-sartorius-glob_pipeline-templates-git-read-token
+      name: glob_pipeline-templates/templates
+      ref: 'refs/tags/0.6'
+
+trigger:
+  branches:
+    include:
+      - '*'
+  paths:
+    exclude:
+      - azure_function_app
+
+pool:
+  vmImage: ubuntu-latest
+
+variables:
+  - name: TENANTID
+    value: '8c7a02b0-b409-4a14-8332-6772575f453b'
+  - ${{ if eq(variables['Build.SourceBranchName'], 'main') }}:
+      - name: branchName
+        value: 'prod'
+  - ${{ elseif endsWith(variables['Build.SourceBranch'], 'release/next') }}:
+      - name: branchName
+        value: 'qa'
+  - ${{ else }}:
+      - name: branchName
+        value: 'dev'
+
+  - group: chatai-${{ variables.branchName }}
+
+stages:
+  - stage: CodeCheck
+    jobs:
+      - job: QualityCheck
+        steps:
+          - checkout: self
+          - script: |
+              echo "Source Branch Name: $(Build.SourceBranchName)"
+              echo "Source Branch: $(Build.SourceBranch)"
+            displayName: 'Branch Information'
+          - script: |
+              version=$(awk -F'=' '/^python =/ {print $2}' pyproject.toml | sed -E 's/["><=~,[:space:]]+([0-9]+\.[0-9]+\.[0-9]+).*$/\1/')
+              echo "##vso[task.setvariable variable=pythonVersion]$version"
+            displayName: 'Extract Python version'
+          - task: UsePythonVersion@0
+            inputs:
+              versionSpec: '$(pythonVersion)'
+              addToPath: true
+          - script: |
+              pip install -r requirements.txt
+              pip install -r requirements_test.txt
+              python -m nltk.downloader punkt averaged_perceptron_tagger
+              # remove ecdsa as suggested here https://github.com/mpdavis/python-jose/issues/341#issuecomment-1917153745
+              # to avoid a package with security issues
+              pip uninstall ecdsa -y
+            displayName: 'Install dependencies'
+          - script: |
+              pylint -E src/
+              AZURECOGNITIVESEARCHAPIKEY=${AZURECOGNITIVESEARCHAPIKEY} \
+              AZUREOPENAIAPIKEY=${AZUREOPENAIAPIKEY} \
+              AZUREOPENAIENDPOINT=${AZUREOPENAIENDPOINT} \
+              AZURECOGNITIVESEARCHSERVICENAME=${AZURECOGNITIVESEARCHSERVICENAME} \
+              COSMOSCONNECTIONSTRING=${COSMOSCONNECTIONSTRING} \
+              COSMOSDBNAME=${COSMOSDBNAME} \
+              APPCLIENTID=${APPCLIENTID} \
+              TENANTID=${TENANTID} \
+              OPENAPICLIENTID=${OPENAPICLIENTID} \
+              STORAGECONNECTIONSTRING=${STORAGECONNECTIONSTRING} \
+              APPLICATIONINSIGHTSCONNECTIONSTRING=${APPLICATIONINSIGHTSCONNECTIONSTRING} \
+              SERVICENOWUSERPASSWORD=$(SERVICENOWUSERPASSWORD)
+
+              python3 -m pytest -vv test/test_*.py $* --cache-clear --cov=src --cov-report=xml -s
+            env:
+              AZURECOGNITIVESEARCHAPIKEY: $(AZURECOGNITIVESEARCHAPIKEY)
+              AZUREOPENAIAPIKEY: $(OPENAIAPIKEY)
+              AZUREOPENAIENDPOINT: ${{ variables.openaiEndpoint }}
+              AZURECOGNITIVESEARCHSERVICENAME: ${{ variables.cognitiveSearchService }}
+              COSMOSCONNECTIONSTRING: $(COSMOSCONNECTIONSTRING)
+              COSMOSDBNAME: ${{ variables.cosmosDbName }}
+              APPCLIENTID: ${{ variables.APPCLIENTID }}
+              TENANTID: ${{ variables.TENANTID }}
+              OPENAPICLIENTID: ${{ variables.OPENAPICLIENTID }}
+              STORAGECONNECTIONSTRING: $(STORAGECONNECTIONSTRING)
+              APPLICATIONINSIGHTSCONNECTIONSTRING: $(APPLICATIONINSIGHTSCONNECTIONSTRING)
+              SERVICENOWUSERPASSWORD: $(SERVICENOW-USER-PASSWORD)
+              AZURE_CLIENT_ID: $(ARMCLIENTID)
+              AZURE_TENANT_ID: $(ARMTENANTID)
+              AZURE_CLIENT_SECRET: $(ARMCLIENTSECRET)
+            displayName: 'Validate code'
+          - task: SonarQubePrepare@5
+            inputs:
+              SonarQube: 'sc-statictest-platform'
+              scannerMode: 'CLI'
+              configMode: 'file'
+              configFile: '$(Build.Repository.LocalPath)/sonar-project.properties'
+              cliProjectKey: 'sartorius__it_platform__chatai-python-backend'
+              extraProperties: |
+                sonar.projectBaseDir=$(Build.Repository.LocalPath)
+          - task: SonarQubeAnalyze@5
+            displayName: 'Run SonarQube analysis'
+          - task: SonarQubePublish@5
+            inputs:
+              pollingTimeoutSec: '300'
+
+      - job: SecurityCheck
+        steps:
+          - checkout: self
+          - checkout: templates
+          - script: |
+              cd sartorius-chatai-python
+              echo "Extracting Python version from pyproject.toml..."
+              version=$(awk -F'=' '/^python =/ {print $2}' pyproject.toml | sed -E 's/["><=~,[:space:]]+([0-9]+\.[0-9]+\.[0-9]+).*$/\1/')
+              echo "Detected version: $version"
+              echo "##vso[task.setvariable variable=pythonVersion]$version"
+            displayName: 'Extract Python version'
+          - task: UsePythonVersion@0
+            inputs:
+              versionSpec: '$(pythonVersion)'
+              addToPath: true
+            displayName: 'Set Python version'
+          - script: |
+              cd sartorius-chatai-python
+              python --version
+              pip install -r requirements.txt
+            displayName: 'Install dependencies'
+          - template: steps/snyk/snyk-scan.yml@templates
+            parameters:
+              serviceConnection: 'sc-snyk'
+              organization: 'sartorius'
+              snykApiToken: $(SNYK-API-TOKEN)
+              severityThreshold: 'high'
+              monitorWhen: 'always'
+              failOnIssues: true
+              monoRepo: false
+              testDirectory: $(Build.Repository.LocalPath)/$(Build.Repository.Name)
+              workingDirectory: $(Build.Repository.LocalPath)/$(Build.Repository.Name)

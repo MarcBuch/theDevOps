@@ -1,0 +1,74 @@
+trigger:
+  branches:
+    include:
+    - '*'
+  paths:
+    include:
+    - '**/*.tf'
+    - .azure-pipelines/*.yml
+
+variables:
+- group: kvprodsagtfcomplibweu
+
+pool:
+  vmImage: ubuntu-latest
+
+steps:
+  - checkout: self
+    persistCredentials: true
+
+  - bash: |
+      git config user.email build@sartorius.com & git config user.name "Sartorius Build"
+      git checkout -b $(Build.SourceBranchName)
+      terraform fmt -recursive=true
+
+      docker run --rm --volume "$(pwd):/terraform-docs" -u $(id -u) quay.io/terraform-docs/terraform-docs:latest \
+        markdown /terraform-docs --output-file README.md
+
+      git add -A
+      git commit -m "docs: update README.md [skip ci]"
+      git push --set-upstream origin $(Build.SourceBranchName)
+      git pull
+    displayName: Format & Docs
+
+  - task: NodeTool@0
+    inputs:
+      versionSpec: 18.x
+    displayName: Install Node 18
+
+  # - bash: |
+  #     go mod tidy
+  #     go test -v -timeout 30m
+  #   displayName: Terratest
+  #   workingDirectory: tests
+  #   env:
+  #     AZURE_CLIENT_ID: $(ARMCLIENTID)
+  #     AZURE_CLIENT_SECRET: $(ARMCLIENTSECRET)
+  #     AZURE_TENANT_ID: $(ARMTENANTID)
+  #     AZURE_SUBSCRIPTION_ID: $(ARMSUBSCRIPTIONID)
+
+  - bash: |
+      npx -p semantic-release@20.1.1 \
+        -p @semantic-release/commit-analyzer@9.0.2 \
+        -p @semantic-release/git@10.0.1 \
+        -p @semantic-release/changelog@6.0.2 \
+        -p conventional-changelog-conventionalcommits \
+        -p @semantic-release/exec@6.0.0 \
+        semantic-release
+    displayName: Run Semantic Release
+    env:
+      GITHUB_TOKEN: $(System.AccessToken)
+
+  - bash: |
+      if [ -f .version ]; then
+        cat .version
+        VERSION=$(cat .version)
+        rm -rf .version
+        zip -r $VERSION.zip ./ --include README.md CHANGELOG.md './*.tf' -x _tests\* tests\* deploy\*
+        curl -u $(ARTIFACTORY-USER):$(ARTIFACTORY-TOKEN) -X PUT "https://brm.sartorius.com/artifactory/terraform-modules/modules/$(Build.Repository.Name)/azurerm/$VERSION.zip" -T $VERSION.zip
+      fi
+
+      if [ ! -f .version ]; then
+        echo ".version file not found"
+      fi
+    displayName: Upload to Artifactory

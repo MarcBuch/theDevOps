@@ -1,0 +1,62 @@
+# Azure Pipelines yaml Schema: https://docs.microsoft.com/en-us/azure/devops/pipelines/yaml-schema/?view=azure-pipelines 
+resources:
+  # check out the templates repository from the https://dev.azure.com/sartorius/glob_pipeline-templates/_git/templates
+  repositories:
+  # name for referencing this resource later on
+  - repository: templates
+    type: git
+    # Service connection that will be used to access the ADOS organization
+    endpoint: sc-ados-sartorius-glob_pipeline-templates-git-read
+    # The name of the project repository
+    name: glob_pipeline-templates/templates
+    # The git ref to be checked out; either use a tag or a branch
+    ref: "refs/tags/0.3"
+
+trigger:
+- '*'
+
+pool:
+  # See a list of the Microsoft Azure pools here: https://docs.microsoft.com/en-us/azure/devops/pipelines/agents/hosted?view=azure-devops&tabs=yaml
+  vmImage: ubuntu-20.04
+
+
+# Run CD stage template for each stage
+stages:
+- stage: Testing
+  # Skip this stage on the main branch
+  condition: ne(variables['Build.SourceBranch'], 'refs/heads/main')
+  variables:
+  # Environment specific variables
+  - template: ./variables/dev.yml
+  # Generic variables applicable for all stages
+  - template: ./variables/vars.yml
+
+  jobs:
+  - template: /jobs/terraform/pester-testing.job-template.yml@templates
+    parameters:
+      AzureDevOpsPAT: $(PATTOKEN)
+      ARMClientID: $(ARMCLIENTID)
+      ARMClientSecret: $(ARMCLIENTSECRET)
+      ARMTenantID: $(ARMTENANTID)
+      ARMSubscriptionID: $(ARMSUBSCRIPTIONID)
+
+- stage: FormatAndDocumentation
+  # Only run this stage if the pipeline was triggered by a pull request
+  condition: eq(variables['Build.Reason'], 'PullRequest')
+  jobs:
+  - template: /jobs/terraform/terraform-docs.job-template.yml@templates
+    parameters:
+      terraformFilepath: $(Build.Repository.LocalPath)/$(Build.Repository.Name)
+
+- template: ./stages/cd.stage-template.yml
+  parameters:
+    environmentName: dev
+
+# Other stages are disabled for this demo. You can enable them by uncommenting the following lines.
+# - template: ./stages/cd.stage-template.yml
+#   parameters:
+#     environmentName: qa
+
+# - template: ./stages/cd.stage-template.yml
+#   parameters:
+#     environmentName: prod

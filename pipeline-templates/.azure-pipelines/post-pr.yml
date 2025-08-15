@@ -1,0 +1,18 @@
+trigger:
+  branches:
+    include: 
+    - main
+
+pool:
+  vmImage: 'ubuntu-latest'
+
+resources:
+  repositories:
+  - repository: templates-for-templates
+    type: git
+    name: templates-for-templates
+
+steps:
+- checkout: self
+- checkout: templates-for-templates
+- template: post-pr-template.yml@templates-for-templates

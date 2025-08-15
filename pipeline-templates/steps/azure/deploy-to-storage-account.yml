@@ -1,0 +1,101 @@
+parameters:
+- name: applicationId
+  type: string
+- name: applicationSecret
+  type: string
+- name: subscriptionId
+  type: string
+- name: npmBuildPath
+  type: string
+- name: storageAccountName
+  type: string
+  default: null
+- name: resourceGroupName
+  type: string
+  default: null
+#- name: storageAccountConnectionString
+#  type: string
+#  default: null
+- name: storageAccountUploadDestination
+  type: string
+- name: deleteOldFilesAfterUpload
+  type: boolean
+  default: false
+- name: enablePurgeCdn
+  type: boolean
+  default: false
+- name: cdnSubscriptionId
+  type: string
+  default: ""
+- name: cdnRgName
+  type: string
+  default: ""
+- name: cdnProfileName
+  type: string
+  default: ""
+- name: cdnEndpointName
+  type: string
+  default: ""
+- name: cdnContentpathToPurge
+  type: string
+  default: /*
+- name: workingDirectory
+  type: string
+- name: pathToScripts
+  type: string
+  default: $(Pipeline.Workspace)/s/templates/scripts
+- name: enableTelemetry
+  type: boolean
+  default: true
+
+steps:
+- template: /steps/telemetry/report-telemetry.yml@templates
+  parameters:
+    templateName: deploy-to-storage-account
+    enableTelemetry: ${{ parameters.enableTelemetry }}
+
+- powershell: |
+
+    Write-Host "Content Path ${{ parameters.cdnContentpathToPurge }}"
+    $current_time = (Get-Date).ToUniversalTime().ToString('yyyy-M-dTH:m:sZ')
+    echo "##vso[task.setVariable variable=currentUTCTime;isOutput=true]$current_time"
+
+  condition: and(succeeded(), ${{ parameters.deleteOldFilesAfterUpload }})
+  name: saveUTCTime
+- powershell: |
+
+    ${{ parameters.pathToScripts }}/azure/azure-login.ps1 -application_id "$env:APPLICATION_ID" -application_secret "$env:APPLICATION_SECRET" -azure_subscription "${{ parameters.subscriptionId }}"
+
+    Write-Host "Deploy to Azure Storage Account with az cli"
+    ${{ parameters.pathToScripts }}/azure/azure-storage-deploy.ps1 `
+      -source_dir "${{ parameters.npmBuildPath }}" `
+      -destination "${{ parameters.storageAccountUploadDestination }}" `
+      -storage_account_name "${{ parameters.storageAccountName }}" `
+      -resource_group_name "${{ parameters.resourceGroupName }}"
+      
+  env:
+    APPLICATION_ID: $(${{ parameters.applicationId }})
+    APPLICATION_SECRET: $(${{ parameters.applicationSecret }})
+  displayName: "Deploy to Storage Account"
+  workingDirectory: ${{ parameters.workingDirectory }}
+- powershell: |
+
+    ${{ parameters.pathToScripts }}/azure/azure-cdn-endpoint-purge.ps1 `
+      -cdn_subscription_id "${{ parameters.cdnSubscriptionId }}" `
+      -cdn_rg_name "${{ parameters.cdnRgName }}" `
+      -cdn_profile_name "${{ parameters.cdnProfileName }}" `
+      -cdn_endpoint_name "${{ parameters.cdnEndpointName }}" `
+      -cdn_contentpath_to_purge "${{ parameters.cdnContentpathToPurge }}"
+
+  condition: and(succeeded(), ${{ parameters.enablePurgeCdn }})
+  name: purgeCDNEndpoint
+- powershell: |
+
+    ${{ parameters.pathToScripts }}/azure/azure-storage-cleanup.ps1 `
+      -source_dir "${{ parameters.storageAccountUploadDestination }}" `
+      -storage_account_name "${{ parameters.storageAccountName }}" `
+      -resource_group_name "${{ parameters.resourceGroupName }}" `
+      -UTCTimeToDeleteBefore $(saveUTCTime.currentUTCTime)
+
+  condition: and(succeeded(), ${{ parameters.deleteOldFilesAfterUpload }})
+  name: cleanUpOldFiles

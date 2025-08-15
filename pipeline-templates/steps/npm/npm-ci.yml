@@ -1,0 +1,76 @@
+parameters:
+  - name: artifactoryUser
+    type: string
+  - name: artifactoryToken
+    type: string
+  - name: npmRepository
+    type: string
+  - name: npmScope
+    type: string
+  - name: enableCaching
+    default: true
+    type: boolean
+  - name: packageLockJsonPath
+    default: package-lock.json
+    type: string
+  - name: npmConfigCache
+    default: node_modules
+    type: string
+  - name: workingDirectory
+    type: string
+  - name: pathToScripts
+    type: string
+    default: $(Pipeline.Workspace)/s/templates/scripts
+  - name: enableTelemetry
+    type: boolean
+    default: true
+
+steps:
+  - template: /steps/telemetry/report-telemetry.yml@templates
+    parameters:
+      templateName: npm-ci
+      enableTelemetry: ${{ parameters.enableTelemetry }}
+
+  - task: Cache@2
+    condition: and(succeeded(), ${{ parameters.enableCaching }})
+    inputs:
+      key: 'npm | "$(Agent.OS)" | ${{ parameters.workingDirectory }}/${{ parameters.packageLockJsonPath }}'
+      restoreKeys: |
+        npm | "$(Agent.OS)"
+      path: ${{ parameters.workingDirectory }}/${{ parameters.npmConfigCache }}
+      cacheHitVar: CACHE_RESTORED
+    displayName: Cache npm
+
+  # We can use multiple methods for authentication with Artifactory.
+  # First, we try _authToken, if it fails, we try _auth.
+  # Unfortunately, we only see the result if we run npm ci.
+  - powershell: |
+      # NPM Authenticate with _authToken
+      ${{ parameters.pathToScripts }}/npm/npm-authenticate.ps1 `
+        -npm_repository ${{ parameters.npmRepository }} -npm_scope ${{ parameters.npmScope }} `
+        -artifactory_user $env:ARTIFACTORY_USER -artifactory_token $env:ARTIFACTORY_TOKEN -new $true
+
+      # NPM CI
+      ${{ parameters.pathToScripts }}/npm/npm-ci.ps1
+
+    env:
+      ARTIFACTORY_TOKEN: ${{ parameters.artifactoryToken }}
+      ARTIFACTORY_USER: ${{ parameters.artifactoryUser }}
+    condition: and(succeeded(), ne(variables.CACHE_RESTORED, 'true'))
+    displayName: 'npm ci'
+    workingDirectory: ${{ parameters.workingDirectory }}
+
+  - powershell: |
+      # If first npm ci failed, try again with _auth
+      ${{ parameters.pathToScripts }}/npm/npm-authenticate.ps1 `
+        -npm_repository ${{ parameters.npmRepository }} -npm_scope ${{ parameters.npmScope }} `
+        -artifactory_user $env:ARTIFACTORY_USER -artifactory_token $env:ARTIFACTORY_TOKEN
+
+      # NPM CI
+      ${{ parameters.pathToScripts }}/npm/npm-ci.ps1
+    env:
+      ARTIFACTORY_TOKEN: ${{ parameters.artifactoryToken }}
+      ARTIFACTORY_USER: ${{ parameters.artifactoryUser }}
+    condition: failed()
+    displayName: 'second-try npm ci'
+    workingDirectory: ${{ parameters.workingDirectory }}

@@ -1,0 +1,6 @@
+# Terraform
+.terraform
+.terraform.lock*
+*.tfstate*
+*.plan
+tf-init.sh
